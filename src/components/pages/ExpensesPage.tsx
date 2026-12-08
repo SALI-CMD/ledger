@@ -1,0 +1,329 @@
+import { useState } from 'react';
+import {
+  Copy,
+  Edit3,
+  Image as ImageIcon,
+  Plus,
+  Receipt,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input, Select } from '@/components/ui/input';
+import { useTripLedger } from '@/context/TripLedgerContext';
+import { formatCurrency } from '@/lib/currency';
+import { formatDateTime, formatShortDate } from '@/lib/utils';
+import type { Expense } from '@/types';
+
+interface ExpensesPageProps {
+  onAddExpense: () => void;
+  onEditExpense: (expense: Expense) => void;
+}
+
+export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps) {
+  const {
+    activeTrip,
+    tripCategories,
+    tripExpenses,
+    tripMembers,
+    duplicateExpense,
+    deleteExpense,
+  } = useTripLedger();
+
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'pooled_fund' | 'personal'>('all');
+  const [showGallery, setShowGallery] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<Expense | null>(null);
+
+  if (!activeTrip) {
+    return (
+      <Card>
+        <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
+          Select or create a trip first to record and filter expenses.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const c = activeTrip.currency;
+  const isReadOnly = activeTrip.readOnly;
+  const memberMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
+
+  const filtered = tripExpenses
+    .filter((e) => {
+      const q = search.toLowerCase();
+      const matchesSearch =
+        !q ||
+        e.title.toLowerCase().includes(q) ||
+        e.categoryName.toLowerCase().includes(q) ||
+        (e.notes ?? '').toLowerCase().includes(q);
+      const matchesCat = categoryFilter === 'all' || e.categoryId === categoryFilter;
+      const matchesSrc = sourceFilter === 'all' || e.paymentSource === sourceFilter;
+      return matchesSearch && matchesCat && matchesSrc;
+    })
+    .sort((a, b) => b.dateTime.localeCompare(a.dateTime));
+
+  // Group by YYYY-MM-DD
+  const grouped = new Map<string, Expense[]>();
+  for (const exp of filtered) {
+    const day = exp.dateTime.slice(0, 10);
+    const list = grouped.get(day) ?? [];
+    list.push(exp);
+    grouped.set(day, list);
+  }
+
+  const receiptItems = tripExpenses.filter((e) => Boolean(e.receiptUrl));
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-extrabold tracking-tight">
+            Expenses
+          </h1>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            {filtered.length} transactions · Total{' '}
+            {formatCurrency(
+              filtered.reduce((s, e) => s + e.amountMinor, 0),
+              c
+            )}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setShowGallery((v) => !v)}
+          >
+            <ImageIcon className="h-4 w-4" />
+            {showGallery ? 'List View' : `Receipts (${receiptItems.length})`}
+          </Button>
+          {!isReadOnly && (
+            <Button onClick={onAddExpense}>
+              <Plus className="h-4 w-4" />
+              Add Expense
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="relative">
+          <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
+          <Input
+            placeholder="Search expenses, notes..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-10"
+          />
+        </div>
+        <Select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
+          <option value="all">All Categories</option>
+          {tripCategories.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          value={sourceFilter}
+          onChange={(e) =>
+            setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
+          }
+        >
+          <option value="all">All Payment Sources</option>
+          <option value="pooled_fund">Paid from Trip Fund</option>
+          <option value="personal">Paid Personally (Reimbursable)</option>
+        </Select>
+      </div>
+
+      {/* Receipt Gallery Mode */}
+      {showGallery ? (
+        receiptItems.length === 0 ? (
+          <Card>
+            <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
+              No receipt images uploaded for this trip yet.
+            </CardContent>
+          </Card>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+            {receiptItems.map((exp) => (
+              <Card
+                key={exp.id}
+                className="overflow-hidden cursor-pointer hover:border-[#134E3D]"
+                onClick={() =>
+                  setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
+                }
+              >
+                <img
+                  src={exp.receiptUrl}
+                  alt={exp.title}
+                  className="h-36 w-full object-cover"
+                />
+                <CardContent className="p-3">
+                  <p className="text-xs font-bold truncate">{exp.title}</p>
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    {formatCurrency(exp.amountMinor, c)}
+                  </p>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )
+      ) : grouped.size === 0 ? (
+        <Card>
+          <CardContent className="p-8 text-center space-y-3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DCEFE5] text-[#134E3D]">
+              <Receipt className="h-6 w-6" />
+            </div>
+            <p className="font-display text-lg font-bold">No expenses match</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Adjust your filters or add a new trip expense.
+            </p>
+            {!isReadOnly && (
+              <Button onClick={onAddExpense}>
+                <Plus className="h-4 w-4" />
+                Add Expense
+              </Button>
+            )}
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-5">
+          {Array.from(grouped.entries()).map(([day, items]) => {
+            const dayTotal = items.reduce((s, e) => s + e.amountMinor, 0);
+            return (
+              <div key={day} className="space-y-2.5">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="font-display text-sm font-bold text-[var(--muted-foreground)] uppercase tracking-wider">
+                    {formatShortDate(day)}
+                  </h2>
+                  <span className="text-xs font-bold tabular-nums text-[var(--muted-foreground)]">
+                    Day Total: {formatCurrency(dayTotal, c)}
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  {items.map((exp) => (
+                    <Card key={exp.id}>
+                      <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="font-display text-base font-bold truncate">
+                              {exp.title}
+                            </h3>
+                            <Badge variant="default">{exp.categoryName}</Badge>
+                            {exp.paymentSource === 'personal' ? (
+                              <Badge variant="warning">
+                                Personal · {memberMap.get(exp.paidByMemberId ?? '') ?? 'Member'}
+                              </Badge>
+                            ) : (
+                              <Badge variant="neutral">Trip Fund</Badge>
+                            )}
+                          </div>
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            {formatDateTime(exp.dateTime)} · {exp.paymentMethod} · Split:{' '}
+                            {exp.splitType.replace('_', ' ')} ({exp.splits.length} members)
+                          </p>
+                          {exp.notes && (
+                            <p className="text-xs text-[var(--muted-foreground)]">
+                              {exp.notes}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                          <div className="text-left sm:text-right">
+                            <p className="font-display text-lg font-extrabold tabular-nums">
+                              {formatCurrency(exp.amountMinor, c)}
+                            </p>
+                            {exp.receiptUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
+                                }
+                                className="text-[11px] font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+                              >
+                                View Receipt
+                              </button>
+                            )}
+                          </div>
+
+                          {!isReadOnly && (
+                            <div className="flex items-center gap-1">
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => onEditExpense(exp)}
+                                title="Edit expense"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => duplicateExpense(exp.id)}
+                                title="Duplicate expense"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="text-red-600"
+                                onClick={() => setConfirmDelete(exp)}
+                                title="Delete expense"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      </CardContent>
+                    </Card>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <Dialog open={Boolean(previewImage)} onOpenChange={(o) => !o && setPreviewImage(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{previewImage?.title}</DialogTitle>
+          </DialogHeader>
+          {previewImage && (
+            <img
+              src={previewImage.url}
+              alt={previewImage.title}
+              className="w-full max-h-[70vh] rounded-xl object-contain"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmDialog
+        open={Boolean(confirmDelete)}
+        onOpenChange={(o) => !o && setConfirmDelete(null)}
+        title="Delete Expense?"
+        description={`Remove "${confirmDelete?.title}" (${confirmDelete ? formatCurrency(confirmDelete.amountMinor, c) : ''})? You can undo right after deleting.`}
+        confirmLabel="Delete Expense"
+        onConfirm={() => {
+          if (confirmDelete) deleteExpense(confirmDelete.id);
+        }}
+      />
+    </div>
+  );
+}
