@@ -176,7 +176,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         {/* Top Mobile/Tablet & Status Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)] pt-[env(safe-area-inset-top,0px)]">
+        <header className="fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--card)] pt-[env(safe-area-inset-top,0px)]">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
             <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#134E3D] text-white">
@@ -277,7 +277,7 @@ export function AppShell({
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-5 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pb-10">
+        <main className="flex-1 mx-auto w-full max-w-6xl px-4 pt-[calc(4.75rem+env(safe-area-inset-top,0px))] pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:py-5 lg:pb-10">
           {children}
         </main>
       </div>
