@@ -244,7 +244,11 @@ export function AuthScreen() {
               >
                 Launch Instant Demo (Wayanad Trip)
               </Button>
-              <InstallAppButton variant="outline" className="w-full" />
+              <InstallAppButton
+                variant="outline"
+                label="Install App"
+                className="w-full border-[#134E3D]/35 text-[#134E3D] hover:bg-[#DCEFE5]/60 dark:border-[#2D8A6B]/50 dark:text-[#6EE7B7]"
+              />
             </div>
           </CardContent>
         </Card>

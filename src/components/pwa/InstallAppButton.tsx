@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, PlusSquare, Share, Smartphone } from 'lucide-react';
+import { Download, MoreVertical, PlusSquare, Share, Smartphone } from 'lucide-react';
 import { Button, type ButtonProps } from '@/components/ui/button';
 import {
   Dialog,
@@ -16,6 +16,7 @@ interface InstallAppButtonProps {
   size?: ButtonProps['size'];
   className?: string;
   label?: string;
+  compactOnMobile?: boolean;
 }
 
 export function InstallAppButton({
@@ -23,9 +24,10 @@ export function InstallAppButton({
   size = 'default',
   className,
   label = 'Install App',
+  compactOnMobile = false,
 }: InstallAppButtonProps) {
   const { canInstall, hasNativePrompt, isIos, triggerNativeInstall } = usePwaInstall();
-  const [iosGuideOpen, setIosGuideOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
 
   if (!canInstall) return null;
 
@@ -34,9 +36,7 @@ export function InstallAppButton({
       await triggerNativeInstall();
       return;
     }
-    if (isIos) {
-      setIosGuideOpen(true);
-    }
+    setGuideOpen(true);
   };
 
   return (
@@ -49,49 +49,76 @@ export function InstallAppButton({
         className={cn(className)}
       >
         <Download className="h-4 w-4 shrink-0" />
-        <span>{label}</span>
+        {compactOnMobile ? (
+          <>
+            <span className="sm:hidden">Install</span>
+            <span className="hidden sm:inline">{label}</span>
+          </>
+        ) : (
+          <span>{label}</span>
+        )}
       </Button>
 
-      <Dialog open={iosGuideOpen} onOpenChange={setIosGuideOpen}>
+      <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
                 <Smartphone className="h-4 w-4" />
               </div>
-              <DialogTitle>Install Ledger on iOS</DialogTitle>
+              <DialogTitle>Install TripLedger App</DialogTitle>
             </div>
             <DialogDescription>
-              Add Ledger to your iPhone or iPad Home Screen for a full-screen native app experience.
+              Install Ledger to your home screen for quick launch, full-screen view, and offline access.
             </DialogDescription>
           </DialogHeader>
 
-          <ol className="space-y-3 text-sm">
-            <li className="flex items-start gap-3 rounded-xl border border-[var(--border)] p-3">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#DCEFE5] text-[#134E3D]">
-                <Share className="h-4 w-4" />
+          <div className="space-y-3 text-sm">
+            {/* iPhone / iOS Safari instructions */}
+            <div
+              className={cn(
+                'rounded-xl border p-3.5 space-y-1.5',
+                isIos
+                  ? 'border-[#134E3D] bg-[#DCEFE5]/35 dark:border-[#2D8A6B] dark:bg-[#193229]/50'
+                  : 'border-[var(--border)]'
+              )}
+            >
+              <div className="flex items-center gap-2 font-bold text-[#134E3D] dark:text-[#6EE7B7]">
+                <Share className="h-4 w-4 shrink-0" />
+                <span>iPhone (Safari)</span>
               </div>
-              <div>
-                <p className="font-semibold">1. Tap the Share button</p>
-                <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
-                  Tap the Share icon in Safari&apos;s bottom or top toolbar.
-                </p>
-              </div>
-            </li>
-            <li className="flex items-start gap-3 rounded-xl border border-[var(--border)] p-3">
-              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#DCEFE5] text-[#134E3D]">
-                <PlusSquare className="h-4 w-4" />
-              </div>
-              <div>
-                <p className="font-semibold">2. Tap &ldquo;Add to Home Screen&rdquo;</p>
-                <p className="text-xs text-[var(--muted-foreground)] mt-0.5">
-                  Scroll down in the share sheet, select <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.
-                </p>
-              </div>
-            </li>
-          </ol>
+              <p className="text-xs text-[var(--foreground)]">
+                Tap <strong>Share</strong> → <strong>Add to Home Screen</strong>
+              </p>
+              <p className="text-[11px] text-[var(--muted-foreground)] flex items-center gap-1">
+                <PlusSquare className="h-3.5 w-3.5 shrink-0" />
+                Then tap <strong>Add</strong> in the top-right corner.
+              </p>
+            </div>
 
-          <Button className="w-full mt-4" onClick={() => setIosGuideOpen(false)}>
+            {/* Android / Chrome instructions */}
+            <div
+              className={cn(
+                'rounded-xl border p-3.5 space-y-1.5',
+                !isIos
+                  ? 'border-[#134E3D] bg-[#DCEFE5]/35 dark:border-[#2D8A6B] dark:bg-[#193229]/50'
+                  : 'border-[var(--border)]'
+              )}
+            >
+              <div className="flex items-center gap-2 font-bold text-[#134E3D] dark:text-[#6EE7B7]">
+                <MoreVertical className="h-4 w-4 shrink-0" />
+                <span>Android (Chrome / Browser)</span>
+              </div>
+              <p className="text-xs text-[var(--foreground)]">
+                Tap the browser menu <strong>(⋮)</strong> → <strong>Install App</strong>
+              </p>
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                If using an in-app browser (WhatsApp/Instagram), open this page in Chrome or Safari first.
+              </p>
+            </div>
+          </div>
+
+          <Button className="w-full mt-4" onClick={() => setGuideOpen(false)}>
             Got It
           </Button>
         </DialogContent>

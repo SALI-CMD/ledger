@@ -68,7 +68,8 @@ export function usePwaInstall() {
   const isStandalone = installedState || checkIsStandalone();
   const isIos = checkIsIos();
   const hasNativePrompt = Boolean(savedPrompt);
-  const canInstall = !isStandalone && (hasNativePrompt || isIos);
+  // Always show in normal browsers; hide only when running in installed/standalone mode
+  const canInstall = !isStandalone;
 
   const triggerNativeInstall = useCallback(async () => {
     if (!savedPrompt) return false;

@@ -212,12 +212,13 @@ export function AppShell({
               )}
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
               <InstallAppButton
                 variant="secondary"
                 size="sm"
-                label="Install"
-                className="rounded-full"
+                label="Install App"
+                compactOnMobile
+                className="rounded-full px-2.5 sm:px-3"
               />
               {!isOnline && (
                 <Badge variant="danger" className="gap-1">
@@ -240,7 +241,7 @@ export function AppShell({
                 variant="ghost"
                 size="sm"
                 onClick={() => onSelectTab('trips')}
-                className="lg:hidden px-2.5"
+                className="lg:hidden px-2"
                 title="Manage Trips"
               >
                 <Briefcase className="h-4 w-4" />
@@ -249,7 +250,7 @@ export function AppShell({
                 variant="ghost"
                 size="sm"
                 onClick={() => onSelectTab('budgets')}
-                className="lg:hidden px-2.5"
+                className="lg:hidden px-2"
                 title="Budgets"
               >
                 <PieChart className="h-4 w-4" />
@@ -259,7 +260,7 @@ export function AppShell({
                 size="sm"
                 onClick={toggleTheme}
                 aria-label="Toggle theme"
-                className="lg:hidden px-2.5"
+                className="lg:hidden px-2"
               >
                 {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </Button>
