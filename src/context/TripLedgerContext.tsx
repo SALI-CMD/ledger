@@ -179,9 +179,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
-    const saved = localStorage.getItem('triple_ledger_theme');
-    if (saved === 'dark' || saved === 'light') return saved;
-    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    if (localStorage.getItem('triple_ledger_theme_manual') === 'true') {
+      const saved = localStorage.getItem('triple_ledger_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    }
+    return 'light';
   });
 
   const recentSubmissionRef = useRef<{ signature: string; timestamp: number } | null>(null);
@@ -210,6 +212,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
+    localStorage.setItem('triple_ledger_theme_manual', 'true');
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 

@@ -1,0 +1,93 @@
+import { useCallback, useEffect, useState } from 'react';
+
+export interface BeforeInstallPromptEvent extends Event {
+  readonly platforms: string[];
+  readonly userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+  prompt(): Promise<void>;
+}
+
+let savedPrompt: BeforeInstallPromptEvent | null = null;
+let installedState = false;
+const listeners = new Set<() => void>();
+
+function notifyListeners() {
+  listeners.forEach((fn) => fn());
+}
+
+function checkIsStandalone(): boolean {
+  if (typeof window === 'undefined') return false;
+  const nav = window.navigator as Navigator & { standalone?: boolean };
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    nav.standalone === true
+  );
+}
+
+function checkIsIos(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = window.navigator.userAgent;
+  const isAppleMobile = /iphone|ipad|ipod/i.test(ua);
+  const isIpadOs =
+    window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
+  return isAppleMobile || isIpadOs;
+}
+
+if (typeof window !== 'undefined') {
+  installedState = checkIsStandalone();
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    savedPrompt = e as BeforeInstallPromptEvent;
+    notifyListeners();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    savedPrompt = null;
+    installedState = true;
+    notifyListeners();
+  });
+
+  const mediaQuery = window.matchMedia('(display-mode: standalone)');
+  mediaQuery.addEventListener?.('change', () => {
+    installedState = checkIsStandalone();
+    notifyListeners();
+  });
+}
+
+export function usePwaInstall() {
+  const [, setTick] = useState(0);
+
+  useEffect(() => {
+    const rerender = () => setTick((t) => t + 1);
+    listeners.add(rerender);
+    return () => {
+      listeners.delete(rerender);
+    };
+  }, []);
+
+  const isStandalone = installedState || checkIsStandalone();
+  const isIos = checkIsIos();
+  const hasNativePrompt = Boolean(savedPrompt);
+  const canInstall = !isStandalone && (hasNativePrompt || isIos);
+
+  const triggerNativeInstall = useCallback(async () => {
+    if (!savedPrompt) return false;
+    await savedPrompt.prompt();
+    const choice = await savedPrompt.userChoice;
+    if (choice.outcome === 'accepted') {
+      savedPrompt = null;
+      installedState = true;
+      notifyListeners();
+      return true;
+    }
+    return false;
+  }, []);
+
+  return {
+    isStandalone,
+    isIos,
+    hasNativePrompt,
+    canInstall,
+    triggerNativeInstall,
+  };
+}

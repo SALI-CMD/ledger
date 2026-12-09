@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { cn } from '@/lib/utils';
 
@@ -175,7 +176,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         {/* Top Mobile/Tablet & Status Bar */}
-        <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)] pt-[env(safe-area-inset-top,0px)]">
           <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
             <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#134E3D] text-white">
@@ -212,6 +213,12 @@ export function AppShell({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              <InstallAppButton
+                variant="secondary"
+                size="sm"
+                label="Install"
+                className="rounded-full"
+              />
               {!isOnline && (
                 <Badge variant="danger" className="gap-1">
                   <CloudOff className="h-3 w-3" />
@@ -269,7 +276,7 @@ export function AppShell({
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-5 pb-28 sm:px-6 lg:pb-10">
+        <main className="flex-1 mx-auto w-full max-w-6xl px-4 py-5 pb-[calc(7.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pb-10">
           {children}
         </main>
       </div>
@@ -280,7 +287,7 @@ export function AppShell({
           type="button"
           onClick={onOpenQuickExpense}
           aria-label="Quick Expense Entry"
-          className="lg:hidden fixed bottom-20 right-4 z-30 flex items-center gap-1.5 rounded-full bg-[#134E3D] px-4 py-3 text-xs font-bold text-white shadow-lg hover:bg-[#0F3F31] active:scale-95 transition-smooth dark:bg-[#2D8A6B] cursor-pointer"
+          className="lg:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 z-40 flex items-center gap-1.5 rounded-full bg-[#134E3D] px-4 py-3 text-xs font-bold text-white shadow-lg hover:bg-[#0F3F31] active:scale-95 transition-smooth dark:bg-[#2D8A6B] cursor-pointer"
         >
           <Zap className="h-4 w-4" />
           Quick Expense
@@ -290,7 +297,7 @@ export function AppShell({
       {/* Mobile Fixed 5-Item Bottom Navigation */}
       <nav
         aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-md pb-safe"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--card)] pb-safe"
       >
         <div className="grid grid-cols-5 items-center h-16 px-1">
           {mobileNavLeft.map((item) => {

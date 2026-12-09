@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ArrowRight, KeyRound, Lock, Mail, Moon, Sun, User, Wallet } from 'lucide-react';
+import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input, Label } from '@/components/ui/input';
@@ -53,8 +54,8 @@ export function AuthScreen() {
   };
 
   return (
-    <div className="min-h-screen bg-[var(--background)] px-4 py-8 flex flex-col items-center justify-center">
-      <div className="fixed right-4 top-4">
+    <div className="min-h-screen bg-[var(--background)] px-4 pt-[max(2rem,env(safe-area-inset-top,0px))] pb-[max(2rem,env(safe-area-inset-bottom,0px))] flex flex-col items-center justify-center">
+      <div className="fixed right-4 top-[max(1rem,env(safe-area-inset-top,0px))]">
         <Button
           variant="outline"
           size="icon"
@@ -243,6 +244,7 @@ export function AuthScreen() {
               >
                 Launch Instant Demo (Wayanad Trip)
               </Button>
+              <InstallAppButton variant="outline" className="w-full" />
             </div>
           </CardContent>
         </Card>

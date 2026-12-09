@@ -13,10 +13,13 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input, Label, Select } from '@/components/ui/input';
+import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
+import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { SUPPORTED_CURRENCIES } from '@/lib/constants';
 
 export function ProfilePage() {
+  const { canInstall } = usePwaInstall();
   const {
     user,
     updateProfile,
@@ -186,6 +189,21 @@ export function ProfilePage() {
           </label>
         </CardContent>
       </Card>
+
+      {/* Install App */}
+      {canInstall && (
+        <Card>
+          <CardContent className="p-5 flex items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold text-sm">Install Mobile App</p>
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Add Ledger to your home screen for offline access and full-screen mode.
+              </p>
+            </div>
+            <InstallAppButton variant="default" />
+          </CardContent>
+        </Card>
+      )}
 
       {/* Logout */}
       <Card>
