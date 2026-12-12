@@ -403,3 +403,18 @@ export function calculateTripFinancials(
     dailyBreakdown,
   };
 }
+
+/**
+ * Counts how many trip expenses reference a given member (either as personal payer
+ * or in expense splits) so members with financial links cannot be orphaned.
+ */
+export function getMemberExpenseUsageCount(
+  memberId: string,
+  expenses: Expense[]
+): number {
+  return expenses.filter(
+    (e) =>
+      e.paidByMemberId === memberId ||
+      (Array.isArray(e.splits) && e.splits.some((s) => s.memberId === memberId))
+  ).length;
+}

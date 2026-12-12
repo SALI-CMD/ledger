@@ -1,10 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, AlertCircle, UserPlus, Users } from 'lucide-react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
+import {
+  AlertCircle,
+  Check,
+  MoreVertical,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { formatCurrency, getCurrencyConfig, toMinorUnits } from '@/lib/currency';
-import type { Member } from '@/types';
+import type { Member, MemberPayMode } from '@/types';
 
 interface ContributionsPageProps {
   onAddMember: () => void;
@@ -26,12 +35,17 @@ export function ContributionsPage({
     activeTrip,
     tripMembers,
     tripContributions,
+    updateMember,
     updateMemberFund,
+    deleteMember,
+    pushToast,
   } = useTripLedger();
 
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deleteBlockedMsg, setDeleteBlockedMsg] = useState<string | null>(null);
 
   const timersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const savedBadgeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -39,7 +53,12 @@ export function ContributionsPage({
   const currencyCode = activeTrip?.currency ?? 'INR';
   const currencyCfg = getCurrencyConfig(currencyCode);
 
-  // Sync initial / external member fund values into drafts
+  useEffect(() => {
+    setConfirmDeleteId(null);
+    setDeleteBlockedMsg(null);
+  }, [activeTrip?.id]);
+
+  // Sync initial / external member fund values into drafts without clobbering active typing
   useEffect(() => {
     if (!activeTrip) return;
     const legacySumByMember = new Map<string, number>();
@@ -50,21 +69,27 @@ export function ContributionsPage({
       );
     }
 
-    const next: Record<string, string> = {};
-    for (const m of tripMembers) {
-      const resolvedMinor =
-        typeof m.fundMinor === 'number'
-          ? m.fundMinor
-          : (legacySumByMember.get(m.id) ?? 0);
-      next[m.id] =
-        resolvedMinor > 0
-          ? String(Math.round(resolvedMinor / Math.pow(10, currencyCfg.decimals)))
-          : '';
-    }
-    setDrafts(next);
+    setDrafts((prev) => {
+      const next: Record<string, string> = {};
+      for (const m of tripMembers) {
+        if (timersRef.current[m.id] && prev[m.id] !== undefined) {
+          next[m.id] = prev[m.id];
+          continue;
+        }
+        const resolvedMinor =
+          typeof m.fundMinor === 'number'
+            ? m.fundMinor
+            : (legacySumByMember.get(m.id) ?? 0);
+        next[m.id] =
+          resolvedMinor > 0
+            ? String(Math.round(resolvedMinor / Math.pow(10, currencyCfg.decimals)))
+            : '';
+      }
+      return next;
+    });
   }, [activeTrip?.id, tripMembers, tripContributions, currencyCfg.decimals]);
 
-  // Flush pending saves on unmount
+  // Flush timer refs on unmount
   useEffect(() => {
     return () => {
       Object.values(timersRef.current).forEach((t) => clearTimeout(t));
@@ -93,16 +118,20 @@ export function ContributionsPage({
   const isReadOnly = activeTrip.readOnly;
   const symbol = currencyCfg.symbol.trim();
 
+  const flashSaved = () => {
+    setErrorMsg(null);
+    setSaveState('saved');
+    if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
+    savedBadgeTimerRef.current = setTimeout(() => {
+      setSaveState('idle');
+    }, 2000);
+  };
+
   const commitMemberFund = (memberId: string, digits: string) => {
     try {
       const minor = digits ? toMinorUnits(digits, currencyCfg.decimals) : 0;
       updateMemberFund(memberId, minor);
-      setErrorMsg(null);
-      setSaveState('saved');
-      if (savedBadgeTimerRef.current) clearTimeout(savedBadgeTimerRef.current);
-      savedBadgeTimerRef.current = setTimeout(() => {
-        setSaveState('idle');
-      }, 2000);
+      flashSaved();
     } catch {
       setSaveState('error');
       setErrorMsg('Could not save contribution. Try again.');
@@ -132,6 +161,26 @@ export function ContributionsPage({
       clearTimeout(timersRef.current[memberId]);
       delete timersRef.current[memberId];
       commitMemberFund(memberId, drafts[memberId] ?? '');
+    }
+  };
+
+  const handleTogglePayMode = (member: Member) => {
+    if (isReadOnly) return;
+    const current: MemberPayMode = member.payMode === 'gpay' ? 'gpay' : 'cash';
+    const next: MemberPayMode = current === 'cash' ? 'gpay' : 'cash';
+    updateMember(member.id, { payMode: next });
+    flashSaved();
+  };
+
+  const handleConfirmDelete = (member: Member) => {
+    if (isReadOnly) return;
+    const res = deleteMember(member.id);
+    setConfirmDeleteId(null);
+    if (!res.ok && res.error) {
+      setDeleteBlockedMsg(res.error);
+      pushToast({ title: res.error, variant: 'error' });
+    } else {
+      setDeleteBlockedMsg(null);
     }
   };
 
@@ -184,6 +233,26 @@ export function ContributionsPage({
         </CardContent>
       </Card>
 
+      {deleteBlockedMsg && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-semibold text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span className="break-words">{deleteBlockedMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setDeleteBlockedMsg(null)}
+            aria-label="Dismiss message"
+            className="flex h-11 w-11 -my-2 -mr-2 shrink-0 items-center justify-center rounded-xl hover:bg-red-100 dark:hover:bg-red-900/40 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Member List */}
       {tripMembers.length === 0 ? (
         <Card>
@@ -210,43 +279,142 @@ export function ContributionsPage({
                 .toUpperCase();
 
               const value = drafts[member.id] ?? '';
+              const payMode: MemberPayMode = member.payMode === 'gpay' ? 'gpay' : 'cash';
+              const isConfirmingDelete = confirmDeleteId === member.id;
+
+              if (isConfirmingDelete) {
+                return (
+                  <div
+                    key={member.id}
+                    className="flex flex-wrap items-center justify-between gap-2 bg-red-50/70 px-3.5 py-2.5 sm:px-4 dark:bg-red-950/25"
+                  >
+                    <p className="min-w-0 flex-1 text-sm font-semibold text-red-700 dark:text-red-300 truncate">
+                      Delete {member.fullName}?
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="min-h-[44px]"
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="min-h-[44px]"
+                        onClick={() => handleConfirmDelete(member)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                );
+              }
 
               return (
                 <div
                   key={member.id}
-                  className="flex items-center justify-between gap-2.5 px-3.5 py-2.5 sm:px-4"
+                  className="flex items-center justify-between gap-2 px-3 py-2 sm:px-4"
                 >
-                  <button
-                    type="button"
-                    disabled={isReadOnly}
-                    onClick={() => onEditMember(member)}
-                    title={isReadOnly ? undefined : `Edit ${member.fullName}`}
-                    className="flex min-h-[44px] flex-1 min-w-0 items-center gap-3 text-left rounded-xl px-1 -ml-1 hover:bg-[var(--muted)]/50 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
-                  >
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#DCEFE5] text-xs font-bold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
-                      {initials || 'M'}
-                    </div>
-                    <span className="font-semibold text-sm truncate">
-                      {member.fullName}
-                    </span>
-                  </button>
-
-                  <div className="relative w-32 sm:w-36 shrink-0">
-                    <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--muted-foreground)]">
-                      {symbol}
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      aria-label={`Contribution for ${member.fullName}`}
-                      placeholder="0"
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <button
+                      type="button"
                       disabled={isReadOnly}
-                      value={value}
-                      onChange={(e) => handleAmountChange(member.id, e.target.value)}
-                      onBlur={() => handleAmountBlur(member.id)}
-                      className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--background)] pl-7 pr-3 py-2 text-right text-sm font-bold tabular-nums text-[var(--foreground)] placeholder:font-normal placeholder:text-[#7A8780] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#134E3D] disabled:opacity-60 transition-smooth"
-                    />
+                      onClick={() => onEditMember(member)}
+                      aria-label={`Edit ${member.fullName}`}
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full -ml-1 hover:bg-[var(--muted)]/50 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
+                    >
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#DCEFE5] text-xs font-bold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                        {initials || 'M'}
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => onEditMember(member)}
+                        className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#134E3D] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
+                      >
+                        {member.fullName}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => handleTogglePayMode(member)}
+                        aria-label={`Payment method for ${member.fullName}: ${
+                          payMode === 'gpay' ? 'GPay' : 'Cash'
+                        }. Tap to switch.`}
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center -my-2 text-left cursor-pointer disabled:cursor-default"
+                      >
+                        <span
+                          className={
+                            payMode === 'gpay'
+                              ? 'inline-flex items-center rounded-full bg-[#DCEFE5] px-2.5 py-0.5 text-[11px] font-semibold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]'
+                              : 'inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--foreground)]'
+                          }
+                        >
+                          {payMode === 'gpay' ? 'GPay' : 'Cash'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <div className="relative w-24 sm:w-32 shrink-0">
+                      <span className="pointer-events-none absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 text-sm font-bold text-[var(--muted-foreground)]">
+                        {symbol}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        aria-label={`Fund for ${member.fullName}`}
+                        placeholder="0"
+                        disabled={isReadOnly}
+                        value={value}
+                        onChange={(e) => handleAmountChange(member.id, e.target.value)}
+                        onBlur={() => handleAmountBlur(member.id)}
+                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--background)] pl-6 pr-2.5 sm:pl-7 sm:pr-3 py-2 text-right text-sm font-bold tabular-nums text-[var(--foreground)] placeholder:font-normal placeholder:text-[#7A8780] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#134E3D] disabled:opacity-60 transition-smooth"
+                      />
+                    </div>
+
+                    {!isReadOnly && (
+                      <DropdownMenu.Root>
+                        <DropdownMenu.Trigger asChild>
+                          <button
+                            type="button"
+                            aria-label={`More actions for ${member.fullName}`}
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] transition-smooth cursor-pointer"
+                          >
+                            <MoreVertical className="h-4 w-4" />
+                          </button>
+                        </DropdownMenu.Trigger>
+                        <DropdownMenu.Portal>
+                          <DropdownMenu.Content
+                            align="end"
+                            sideOffset={4}
+                            className="z-50 min-w-[168px] rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 text-[var(--card-foreground)] shadow-xl"
+                          >
+                            <DropdownMenu.Item
+                              onSelect={() => {
+                                setDeleteBlockedMsg(null);
+                                setConfirmDeleteId(member.id);
+                              }}
+                              className="flex min-h-[44px] items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-red-600 outline-none hover:bg-red-50 focus:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 dark:focus:bg-red-950/40 cursor-pointer"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                              <span>Delete member</span>
+                            </DropdownMenu.Item>
+                          </DropdownMenu.Content>
+                        </DropdownMenu.Portal>
+                      </DropdownMenu.Root>
+                    )}
                   </div>
                 </div>
               );

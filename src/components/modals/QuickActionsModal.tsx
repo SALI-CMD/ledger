@@ -39,7 +39,7 @@ export function QuickActionsModal({
     },
     {
       label: 'Add Member',
-      desc: 'Add one person, paste a list, or import CSV',
+      desc: 'Add a trip member and starting fund',
       icon: UserPlus,
       onClick: onAddMember,
       disabled,

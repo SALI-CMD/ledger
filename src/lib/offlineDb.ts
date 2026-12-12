@@ -5,6 +5,7 @@ import type {
   Contribution,
   Expense,
   Member,
+  MemberPayMode,
   SettlementRecord,
   SharedReport,
   Trip,
@@ -97,14 +98,43 @@ export async function purgeLegacyGlobalState(): Promise<void> {
   }
 }
 
+function resolveLegacyPayMode(member: Member, contributions: Contribution[]): MemberPayMode {
+  if (member.payMode === 'cash' || member.payMode === 'gpay') {
+    return member.payMode;
+  }
+  const memberContribs = contributions.filter((c) => c.memberId === member.id);
+  if (memberContribs.length > 0) {
+    const latest = [...memberContribs].sort((a, b) => {
+      const dateCmp = (b.paymentDate || '').localeCompare(a.paymentDate || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (b.createdAt || '').localeCompare(a.createdAt || '');
+    })[0];
+    if (latest && String(latest.paymentMethod).toUpperCase() === 'UPI') {
+      return 'gpay';
+    }
+    return 'cash';
+  }
+  const legacyRaw = (member as unknown as { paymentMethod?: string }).paymentMethod;
+  if (typeof legacyRaw === 'string' && legacyRaw.toUpperCase() === 'UPI') {
+    return 'gpay';
+  }
+  return 'cash';
+}
+
 /**
  * One-time non-destructive migration: sums each member's legacy `contributions`
- * into `member.fundMinor` ONLY when `member.fundMinor` is undefined.
- * Preserves `data.contributions` untouched until confirmed.
+ * into `member.fundMinor` ONLY when `member.fundMinor` is undefined, and maps
+ * legacy payment methods (UPI -> "gpay", everything else -> "cash") into `payMode`
+ * when `member.payMode` is unset. Preserves `phone`, `notes`,
+ * `expectedContributionMinor`, and `data.contributions` untouched.
  */
 export function migrateContributionsToMemberFund(data: UserScopedData): UserScopedData {
   if (data.members.length === 0) return data;
-  const needsMigration = data.members.some((m) => typeof m.fundMinor !== 'number');
+  const needsMigration = data.members.some(
+    (m) =>
+      typeof m.fundMinor !== 'number' ||
+      (m.payMode !== 'cash' && m.payMode !== 'gpay')
+  );
   if (!needsMigration) return data;
 
   const legacySumByMember = new Map<string, number>();
@@ -117,11 +147,14 @@ export function migrateContributionsToMemberFund(data: UserScopedData): UserScop
 
   return {
     ...data,
-    members: data.members.map((m) =>
-      typeof m.fundMinor === 'number'
-        ? m
-        : { ...m, fundMinor: legacySumByMember.get(m.id) ?? 0 }
-    ),
+    members: data.members.map((m) => ({
+      ...m,
+      fundMinor:
+        typeof m.fundMinor === 'number'
+          ? m.fundMinor
+          : (legacySumByMember.get(m.id) ?? 0),
+      payMode: resolveLegacyPayMode(m, data.contributions),
+    })),
   };
 }
 

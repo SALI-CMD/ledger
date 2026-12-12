@@ -195,4 +195,73 @@ describe('Per-user storage isolation & contributions migration', () => {
     const reloaded = await loadUserScopedData('google-user-1');
     expect(reloaded.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(0);
   });
+
+  it('6. Maps legacy UPI contributions to gpay and everything else to cash without deleting phone/notes/expected', async () => {
+    const ownTrip = makeTrip('trip-pay', 'google-user-1', 'Gokarna');
+    await saveUserScopedData('google-user-1', {
+      ...createEmptyUserData(),
+      trips: [ownTrip],
+      members: [
+        {
+          id: 'mem-upi',
+          tripId: 'trip-pay',
+          fullName: 'Kiran',
+          phone: '+91 90000 00001',
+          expectedContributionMinor: 300000,
+          fundMinor: 200000,
+          notes: 'Window seat',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'mem-card',
+          tripId: 'trip-pay',
+          fullName: 'Meera',
+          expectedContributionMinor: 200000,
+          fundMinor: 200000,
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'mem-none',
+          tripId: 'trip-pay',
+          fullName: 'Sita',
+          expectedContributionMinor: 0,
+          fundMinor: 0,
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      contributions: [
+        {
+          id: 'c-upi',
+          tripId: 'trip-pay',
+          memberId: 'mem-upi',
+          amountMinor: 200000,
+          paymentDate: '2026-12-02',
+          paymentMethod: 'UPI',
+          createdAt: '2026-12-02T10:00:00Z',
+        },
+        {
+          id: 'c-card',
+          tripId: 'trip-pay',
+          memberId: 'mem-card',
+          amountMinor: 200000,
+          paymentDate: '2026-12-02',
+          paymentMethod: 'Card',
+          createdAt: '2026-12-02T10:00:00Z',
+        },
+      ],
+      activeTripId: 'trip-pay',
+    });
+
+    const loaded = await loadUserScopedData('google-user-1');
+    const kiran = loaded.members.find((m) => m.id === 'mem-upi');
+    const meera = loaded.members.find((m) => m.id === 'mem-card');
+    const sita = loaded.members.find((m) => m.id === 'mem-none');
+
+    expect(kiran?.payMode).toBe('gpay');
+    expect(kiran?.phone).toBe('+91 90000 00001');
+    expect(kiran?.notes).toBe('Window seat');
+    expect(kiran?.expectedContributionMinor).toBe(300000);
+    expect(meera?.payMode).toBe('cash');
+    expect(sita?.payMode).toBe('cash');
+  });
 });

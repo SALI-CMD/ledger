@@ -4,6 +4,7 @@ import {
   buildPercentageSplits,
   calculateTripFinancials,
   derivePaymentStatus,
+  getMemberExpenseUsageCount,
 } from './calculations';
 import { formatCurrency, toMinorUnits } from './currency';
 import type { Category, Contribution, Expense, Member, SettlementRecord, Trip } from '@/types';
@@ -302,5 +303,46 @@ describe('TripLedger Financial Calculations', () => {
     expect(summary.memberSummaries[0].refundAmountMinor).toBe(toMinorUnits(1600));
     expect(summary.memberSummaries[1].totalContributedMinor).toBe(0);
     expect(summary.memberSummaries[1].additionalPayableMinor).toBe(toMinorUnits(400));
+  });
+
+  it('detects member references in expense splits and personal paid-by before deletion', () => {
+    const expenses: Expense[] = [
+      {
+        id: 'e-1',
+        tripId: 'trip-kerala',
+        title: 'Dinner',
+        amountMinor: toMinorUnits(800),
+        categoryId: 'cat-food',
+        categoryName: 'Food',
+        dateTime: '2026-12-10T12:00:00Z',
+        paymentMethod: 'UPI',
+        paymentSource: 'pooled_fund',
+        splitType: 'selected',
+        splits: buildEqualSplits('e-1', toMinorUnits(800), ['m-1', 'm-2']),
+        createdAt: '',
+        updatedAt: '',
+      },
+      {
+        id: 'e-2',
+        tripId: 'trip-kerala',
+        title: 'Parking',
+        amountMinor: toMinorUnits(100),
+        categoryId: 'cat-other',
+        categoryName: 'Others',
+        dateTime: '2026-12-11T09:00:00Z',
+        paymentMethod: 'Cash',
+        paymentSource: 'personal',
+        paidByMemberId: 'm-3',
+        splitType: 'selected',
+        splits: buildEqualSplits('e-2', toMinorUnits(100), ['m-1']),
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    expect(getMemberExpenseUsageCount('m-1', expenses)).toBe(2);
+    expect(getMemberExpenseUsageCount('m-2', expenses)).toBe(1);
+    expect(getMemberExpenseUsageCount('m-3', expenses)).toBe(1);
+    expect(getMemberExpenseUsageCount('m-unused', expenses)).toBe(0);
   });
 });

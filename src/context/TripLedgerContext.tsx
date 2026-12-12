@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
-import { calculateTripFinancials, buildEqualSplits } from '@/lib/calculations';
+import { calculateTripFinancials, buildEqualSplits, getMemberExpenseUsageCount } from '@/lib/calculations';
 import {
   clearAllOfflineData,
   createEmptyUserData,
@@ -38,6 +38,7 @@ export interface ToastMessage {
   title: string;
   description?: string;
   variant?: 'default' | 'success' | 'error';
+  durationMs?: number;
   undoAction?: () => void;
 }
 
@@ -88,10 +89,9 @@ interface TripLedgerContextValue {
 
   // Actions - Members & Member Fund
   addMember: (tripId: string, input: Omit<Member, 'id' | 'tripId' | 'createdAt'>) => Member;
-  addMembersBulk: (tripId: string, entries: { fullName: string; phone?: string; expectedContributionMinor?: number; notes?: string }[]) => Member[];
   updateMember: (memberId: string, updates: Partial<Member>) => void;
   updateMemberFund: (memberId: string, fundMinor: number) => void;
-  deleteMember: (memberId: string) => void;
+  deleteMember: (memberId: string) => { ok: boolean; error?: string };
 
   // Actions - Contributions
   addContribution: (input: Omit<Contribution, 'id' | 'createdAt' | 'syncStatus'>) => { ok: boolean; error?: string };
@@ -190,10 +190,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = generateId('toast');
+    const duration = toast.durationMs ?? 5500;
     setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 5500);
+    }, duration);
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -346,15 +347,27 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               });
             } else if (item.entityType === 'member' && item.operation === 'upsert') {
               const m = item.payload as Member;
-              await supabase.from('members').upsert({
+              const baseRow = {
                 id: m.id,
                 trip_id: m.tripId,
                 full_name: m.fullName,
                 phone: m.phone ?? null,
                 expected_contribution_minor: m.expectedContributionMinor,
                 fund_minor: m.fundMinor ?? 0,
+                pay_mode: m.payMode ?? 'cash',
                 notes: m.notes ?? null,
-              });
+              };
+              const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
+              if (upsertErr) {
+                // Fallback if remote schema has not yet run 003_member_pay_mode.sql
+                const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
+                await supabase.from('members').upsert(withoutPayMode);
+              }
+            } else if (item.entityType === 'member' && item.operation === 'delete') {
+              const payload = item.payload as { id?: string };
+              if (payload?.id) {
+                await supabase.from('members').delete().eq('id', payload.id);
+              }
             } else if (item.entityType === 'contribution' && item.operation === 'upsert') {
               const c = item.payload as Contribution;
               await supabase.from('contributions').upsert({
@@ -837,7 +850,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     (tripId: string, input: Omit<Member, 'id' | 'tripId' | 'createdAt'>): Member => {
       const member: Member = {
         ...input,
-        fundMinor: input.fundMinor ?? 0,
+        fundMinor: Math.max(0, Math.round(input.fundMinor ?? 0)),
+        payMode: input.payMode ?? 'cash',
         id: generateId('mem'),
         tripId,
         createdAt: new Date().toISOString(),
@@ -854,95 +868,109 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [appendLog, queueMutation]
   );
 
-  const addMembersBulk = useCallback(
-    (
-      tripId: string,
-      entries: { fullName: string; phone?: string; expectedContributionMinor?: number; notes?: string }[]
-    ): Member[] => {
-      const trip = userTrips.find((t) => t.id === tripId);
-      const defaultExpected = trip?.expectedContributionMinor ?? 0;
-      const now = new Date().toISOString();
-      const newMembers: Member[] = entries
-        .filter((e) => e.fullName.trim().length > 0)
-        .map((e) => ({
-          id: generateId('mem'),
-          tripId,
-          fullName: e.fullName.trim(),
-          phone: e.phone?.trim() || undefined,
-          expectedContributionMinor: e.expectedContributionMinor ?? defaultExpected,
-          fundMinor: 0,
-          notes: e.notes?.trim() || undefined,
-          createdAt: now,
-        }));
-
-      if (newMembers.length === 0) return [];
-      const log = appendLog(
-        tripId,
-        'member',
-        'bulk_added',
-        `Added ${newMembers.length} members`
-      );
+  const updateMember = useCallback(
+    (memberId: string, updates: Partial<Member>) => {
+      const existing = data.members.find((m) => m.id === memberId);
+      if (!existing) return;
+      const updatedMember: Member = { ...existing, ...updates };
       setData((prev) => ({
         ...prev,
-        members: [...prev.members, ...newMembers],
-        activityLogs: [log, ...prev.activityLogs],
+        members: prev.members.map((m) => (m.id === memberId ? { ...m, ...updates } : m)),
       }));
-      return newMembers;
+      void queueMutation('member', 'upsert', updatedMember);
     },
-    [appendLog, userTrips]
+    [data.members, queueMutation]
   );
-
-  const updateMember = useCallback((memberId: string, updates: Partial<Member>) => {
-    setData((prev) => ({
-      ...prev,
-      members: prev.members.map((m) => (m.id === memberId ? { ...m, ...updates } : m)),
-    }));
-  }, []);
 
   const updateMemberFund = useCallback(
     (memberId: string, fundMinor: number) => {
       const sanitized = Math.max(0, Math.round(fundMinor));
-      let updatedMember: Member | null = null;
+      const existing = data.members.find((m) => m.id === memberId);
+      if (!existing) return;
+      const updatedMember: Member = { ...existing, fundMinor: sanitized };
       setData((prev) => ({
         ...prev,
-        members: prev.members.map((m) => {
-          if (m.id !== memberId) return m;
-          updatedMember = { ...m, fundMinor: sanitized };
-          return updatedMember;
-        }),
+        members: prev.members.map((m) =>
+          m.id === memberId ? { ...m, fundMinor: sanitized } : m
+        ),
       }));
-      if (updatedMember) {
-        void queueMutation('member', 'upsert', updatedMember);
-      }
+      void queueMutation('member', 'upsert', updatedMember);
     },
-    [queueMutation]
+    [data.members, queueMutation]
   );
 
   const deleteMember = useCallback(
-    (memberId: string) => {
-      const removedMember = data.members.find((m) => m.id === memberId);
-      if (!removedMember) return;
+    (memberId: string): { ok: boolean; error?: string } => {
+      const removedIndex = data.members.findIndex((m) => m.id === memberId);
+      if (removedIndex === -1) return { ok: false, error: 'Member not found.' };
+      const removedMember = data.members[removedIndex];
+
+      const tripExpensesList = data.expenses.filter((e) => e.tripId === removedMember.tripId);
+      const expenseUsageCount = getMemberExpenseUsageCount(memberId, tripExpensesList);
+
+      if (expenseUsageCount > 0) {
+        return {
+          ok: false,
+          error: `${removedMember.fullName} is used in ${expenseUsageCount} ${
+            expenseUsageCount === 1 ? 'expense' : 'expenses'
+          }`,
+        };
+      }
+
+      const settlementUsageCount = data.settlements.filter(
+        (s) => s.tripId === removedMember.tripId && s.memberId === memberId
+      ).length;
+      if (settlementUsageCount > 0) {
+        return {
+          ok: false,
+          error: `${removedMember.fullName} is used in ${settlementUsageCount} ${
+            settlementUsageCount === 1 ? 'settlement' : 'settlements'
+          }`,
+        };
+      }
+
       const removedContributions = data.contributions.filter((c) => c.memberId === memberId);
+      const log = appendLog(
+        removedMember.tripId,
+        'member',
+        'deleted',
+        `Deleted member ${removedMember.fullName}`
+      );
 
       setData((prev) => ({
         ...prev,
         members: prev.members.filter((m) => m.id !== memberId),
         contributions: prev.contributions.filter((c) => c.memberId !== memberId),
-        settlements: prev.settlements.filter((s) => s.memberId !== memberId),
+        activityLogs: [log, ...prev.activityLogs],
       }));
+      void queueMutation('member', 'delete', {
+        id: removedMember.id,
+        tripId: removedMember.tripId,
+      });
 
       pushToast({
-        title: `Removed ${removedMember.fullName}`,
+        title: 'Member deleted',
+        description: `${removedMember.fullName} removed from trip.`,
+        durationMs: 6000,
         undoAction: () => {
-          setData((prev) => ({
-            ...prev,
-            members: [...prev.members, removedMember],
-            contributions: [...prev.contributions, ...removedContributions],
-          }));
+          setData((prev) => {
+            if (prev.members.some((m) => m.id === removedMember.id)) return prev;
+            const restoredMembers = [...prev.members];
+            const insertAt = Math.min(removedIndex, restoredMembers.length);
+            restoredMembers.splice(insertAt, 0, removedMember);
+            return {
+              ...prev,
+              members: restoredMembers,
+              contributions: [...prev.contributions, ...removedContributions],
+            };
+          });
+          void queueMutation('member', 'upsert', removedMember);
         },
       });
+
+      return { ok: true };
     },
-    [data.contributions, data.members, pushToast]
+    [appendLog, data.contributions, data.expenses, data.members, data.settlements, pushToast, queueMutation]
   );
 
   // Contributions
@@ -1316,16 +1344,22 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             isCustom: Boolean(c.is_custom),
             color: String(c.color),
           }));
-          const members: Member[] = (rpcData.members || []).map((m: Record<string, unknown>) => ({
-            id: String(m.id),
-            tripId: String(m.trip_id),
-            fullName: String(m.full_name),
-            phone: m.phone ? String(m.phone) : undefined,
-            expectedContributionMinor: Number(m.expected_contribution_minor),
-            fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
-            notes: m.notes ? String(m.notes) : undefined,
-            createdAt: String(m.created_at),
-          }));
+          const members: Member[] = (rpcData.members || []).map((m: Record<string, unknown>) => {
+            const rawPayMode = typeof m.pay_mode === 'string' ? m.pay_mode.toLowerCase() : '';
+            const payMode: Member['payMode'] =
+              rawPayMode === 'gpay' || rawPayMode === 'upi' ? 'gpay' : 'cash';
+            return {
+              id: String(m.id),
+              tripId: String(m.trip_id),
+              fullName: String(m.full_name),
+              phone: m.phone ? String(m.phone) : undefined,
+              expectedContributionMinor: Number(m.expected_contribution_minor),
+              fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
+              payMode,
+              notes: m.notes ? String(m.notes) : undefined,
+              createdAt: String(m.created_at),
+            };
+          });
           const contributions: Contribution[] = (rpcData.contributions || []).map((c: Record<string, unknown>) => ({
             id: String(c.id),
             tripId: String(c.trip_id),
@@ -1484,7 +1518,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     addCategory,
     updateCategoryBudget,
     addMember,
-    addMembersBulk,
     updateMember,
     updateMemberFund,
     deleteMember,

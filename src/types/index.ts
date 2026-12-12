@@ -6,6 +6,8 @@ export type PaymentStatus = 'Fully Paid' | 'Partially Paid' | 'Pending' | 'Overp
 
 export type PaymentSource = 'pooled_fund' | 'personal';
 
+export type MemberPayMode = 'cash' | 'gpay';
+
 export type SplitType = 'equal_all' | 'selected' | 'custom_amount' | 'custom_percentage';
 
 export type SettlementStatus = 'settled' | 'refund_pending' | 'payment_due' | 'reimbursement_pending';
@@ -54,6 +56,7 @@ export interface Member {
   phone?: string;
   expectedContributionMinor: number;
   fundMinor?: number; // total amount contributed by this member (in minor units, e.g. paise)
+  payMode?: MemberPayMode;
   notes?: string;
   createdAt: string;
 }

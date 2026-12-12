@@ -73,16 +73,26 @@ export async function fetchUserDataFromSupabase(userId: string): Promise<UserSco
     color: String(c.color ?? '#134E3D'),
   }));
 
-  const members: Member[] = (memRes.data ?? []).map((m) => ({
-    id: String(m.id),
-    tripId: String(m.trip_id),
-    fullName: String(m.full_name),
-    phone: m.phone ? String(m.phone) : undefined,
-    expectedContributionMinor: Number(m.expected_contribution_minor ?? 0),
-    fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
-    notes: m.notes ? String(m.notes) : undefined,
-    createdAt: String(m.created_at),
-  }));
+  const members: Member[] = (memRes.data ?? []).map((m) => {
+    const rawPayMode = typeof m.pay_mode === 'string' ? m.pay_mode.toLowerCase() : '';
+    const payMode: Member['payMode'] =
+      rawPayMode === 'gpay' || rawPayMode === 'upi'
+        ? 'gpay'
+        : rawPayMode === 'cash'
+          ? 'cash'
+          : undefined;
+    return {
+      id: String(m.id),
+      tripId: String(m.trip_id),
+      fullName: String(m.full_name),
+      phone: m.phone ? String(m.phone) : undefined,
+      expectedContributionMinor: Number(m.expected_contribution_minor ?? 0),
+      fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
+      payMode,
+      notes: m.notes ? String(m.notes) : undefined,
+      createdAt: String(m.created_at),
+    };
+  });
 
   const contributions: Contribution[] = (contribRes.data ?? []).map((c) => ({
     id: String(c.id),
