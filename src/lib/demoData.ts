@@ -86,6 +86,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
     fullName: m.name,
     phone: m.phone,
     expectedContributionMinor: toMinorUnits(2500),
+    fundMinor: toMinorUnits(2500),
     notes: idx === 0 ? 'Trip Organizer' : undefined,
     createdAt: now,
   }));

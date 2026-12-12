@@ -5,7 +5,7 @@ import { useTripLedger } from '@/context/TripLedgerContext';
 interface QuickActionsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onAddFund: () => void;
+  onOpenContributions: () => void;
   onAddExpense: () => void;
   onAddMember: () => void;
 }
@@ -13,7 +13,7 @@ interface QuickActionsModalProps {
 export function QuickActionsModal({
   open,
   onOpenChange,
-  onAddFund,
+  onOpenContributions,
   onAddExpense,
   onAddMember,
 }: QuickActionsModalProps) {
@@ -30,11 +30,11 @@ export function QuickActionsModal({
       primary: true,
     },
     {
-      label: 'Record Contribution',
-      desc: 'Log money collected from a member',
+      label: 'Contributions',
+      desc: 'Edit how much each member put into the fund',
       icon: Wallet,
-      onClick: onAddFund,
-      disabled,
+      onClick: onOpenContributions,
+      disabled: !activeTrip,
       primary: false,
     },
     {

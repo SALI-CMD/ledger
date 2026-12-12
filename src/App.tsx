@@ -2,21 +2,20 @@ import { useEffect, useState } from 'react';
 import { AuthScreen } from '@/components/auth/AuthScreen';
 import { AppShell, type NavTab } from '@/components/layout/AppShell';
 import { AddExpenseModal } from '@/components/modals/AddExpenseModal';
-import { AddFundModal } from '@/components/modals/AddFundModal';
 import { AddMemberModal } from '@/components/modals/AddMemberModal';
 import { QuickActionsModal } from '@/components/modals/QuickActionsModal';
 import { TripFormModal } from '@/components/modals/TripFormModal';
 import { TripSwitcherModal } from '@/components/modals/TripSwitcherModal';
+import { ContributionsPage } from '@/components/pages/ContributionsPage';
 import { DashboardPage } from '@/components/pages/DashboardPage';
 import { ExpensesPage } from '@/components/pages/ExpensesPage';
-import { MembersPage } from '@/components/pages/MembersPage';
 import { ProfilePage } from '@/components/pages/ProfilePage';
 import { ReportsPage } from '@/components/pages/ReportsPage';
 import { SharedReportView } from '@/components/pages/SharedReportView';
 import { TripsPage } from '@/components/pages/TripsPage';
 import { Toaster } from '@/components/ui/toaster';
 import { TripLedgerProvider, useTripLedger } from '@/context/TripLedgerContext';
-import type { Contribution, Expense, Member, Trip } from '@/types';
+import type { Expense, Member, Trip } from '@/types';
 
 function MainApp() {
   const { isReady, user } = useTripLedger();
@@ -34,10 +33,6 @@ function MainApp() {
 
   const [tripFormOpen, setTripFormOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
-
-  const [fundModalOpen, setFundModalOpen] = useState(false);
-  const [editingContribution, setEditingContribution] = useState<Contribution | null>(null);
-  const [defaultFundMemberId, setDefaultFundMemberId] = useState<string | undefined>(undefined);
 
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
@@ -92,18 +87,6 @@ function MainApp() {
     );
   }
 
-  const openAddFund = (memberId?: string) => {
-    setEditingContribution(null);
-    setDefaultFundMemberId(memberId);
-    setFundModalOpen(true);
-  };
-
-  const openEditContribution = (ct: Contribution) => {
-    setEditingContribution(ct);
-    setDefaultFundMemberId(undefined);
-    setFundModalOpen(true);
-  };
-
   const openAddMember = () => {
     setEditingMember(null);
     setMemberModalOpen(true);
@@ -145,10 +128,9 @@ function MainApp() {
       >
         {activeTab === 'home' && (
           <DashboardPage
-            onAddFund={() => openAddFund()}
+            onOpenContributions={() => setActiveTab('members')}
             onAddExpense={openAddExpense}
             onEditExpense={openEditExpense}
-            onEditContribution={openEditContribution}
             onAddMember={openAddMember}
             onViewReport={() => setActiveTab('reports')}
             onCreateTrip={openCreateTrip}
@@ -159,11 +141,9 @@ function MainApp() {
           <TripsPage onCreateTrip={openCreateTrip} onEditTrip={openEditTrip} />
         )}
         {activeTab === 'members' && (
-          <MembersPage
+          <ContributionsPage
             onAddMember={openAddMember}
             onEditMember={openEditMember}
-            onCollectFund={(memberId) => openAddFund(memberId)}
-            onEditContribution={openEditContribution}
           />
         )}
         {activeTab === 'expenses' && (
@@ -180,7 +160,7 @@ function MainApp() {
       <QuickActionsModal
         open={quickActionsOpen}
         onOpenChange={setQuickActionsOpen}
-        onAddFund={() => openAddFund()}
+        onOpenContributions={() => setActiveTab('members')}
         onAddExpense={openAddExpense}
         onAddMember={openAddMember}
       />
@@ -194,12 +174,6 @@ function MainApp() {
         open={tripFormOpen}
         onOpenChange={setTripFormOpen}
         editingTrip={editingTrip}
-      />
-      <AddFundModal
-        open={fundModalOpen}
-        onOpenChange={setFundModalOpen}
-        editingContribution={editingContribution}
-        defaultMemberId={defaultFundMemberId}
       />
       <AddMemberModal
         open={memberModalOpen}

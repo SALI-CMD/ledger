@@ -53,6 +53,7 @@ export interface Member {
   fullName: string;
   phone?: string;
   expectedContributionMinor: number;
+  fundMinor?: number; // total amount contributed by this member (in minor units, e.g. paise)
   notes?: string;
   createdAt: string;
 }

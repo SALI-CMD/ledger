@@ -101,8 +101,37 @@ export async function purgeLegacyGlobalState(): Promise<void> {
 }
 
 /**
+ * One-time non-destructive migration: sums each member's legacy `contributions`
+ * into `member.fundMinor` ONLY when `member.fundMinor` is undefined.
+ * Preserves `data.contributions` untouched until confirmed.
+ */
+export function migrateContributionsToMemberFund(data: UserScopedData): UserScopedData {
+  if (data.members.length === 0) return data;
+  const needsMigration = data.members.some((m) => typeof m.fundMinor !== 'number');
+  if (!needsMigration) return data;
+
+  const legacySumByMember = new Map<string, number>();
+  for (const c of data.contributions) {
+    legacySumByMember.set(
+      c.memberId,
+      (legacySumByMember.get(c.memberId) ?? 0) + Math.max(0, c.amountMinor)
+    );
+  }
+
+  return {
+    ...data,
+    members: data.members.map((m) =>
+      typeof m.fundMinor === 'number'
+        ? m
+        : { ...m, fundMinor: legacySumByMember.get(m.id) ?? 0 }
+    ),
+  };
+}
+
+/**
  * Sanitizes loaded data so only trips owned by `userId` (and never demo data)
- * are returned, and `activeTripId` is valid for this user.
+ * are returned, `activeTripId` is valid for this user, and legacy contributions
+ * are migrated once into `member.fundMinor`.
  */
 export function sanitizeUserScopedData(
   raw: Partial<UserScopedData> | null | undefined,
@@ -121,7 +150,7 @@ export function sanitizeUserScopedData(
       ? raw.activeTripId
       : trips.find((t) => !t.archived)?.id ?? trips[0]?.id ?? null;
 
-  return {
+  const scoped: UserScopedData = {
     trips,
     categories: (raw.categories ?? []).filter((c) => tripIds.has(c.tripId)),
     members: (raw.members ?? []).filter((m) => tripIds.has(m.tripId)),
@@ -133,6 +162,8 @@ export function sanitizeUserScopedData(
     activeTripId: validActive,
     lastUpdatedAt: raw.lastUpdatedAt ?? new Date().toISOString(),
   };
+
+  return migrateContributionsToMemberFund(scoped);
 }
 
 export async function loadUserScopedData(userId: string): Promise<UserScopedData> {

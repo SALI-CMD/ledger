@@ -64,13 +64,13 @@ export function AppShell({
   const desktopNavItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Dashboard', icon: Home },
     { id: 'expenses', label: 'Expenses', icon: Receipt },
-    { id: 'members', label: 'Members & Contributions', icon: Users },
-    { id: 'reports', label: 'Reports & Settle', icon: BarChart3 },
+    { id: 'members', label: 'Contributions', icon: Users },
+    { id: 'reports', label: 'Reports', icon: BarChart3 },
   ];
 
   const mobileNavLeft: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Home', icon: Home },
-    { id: 'members', label: 'Members', icon: Users },
+    { id: 'members', label: 'Contributions', icon: Users },
   ];
   const mobileNavRight: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'expenses', label: 'Expenses', icon: Receipt },

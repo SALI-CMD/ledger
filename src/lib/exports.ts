@@ -3,7 +3,6 @@ import autoTable from 'jspdf-autotable';
 import { formatCurrency } from './currency';
 import { formatShortDate } from './utils';
 import type {
-  Contribution,
   Expense,
   Member,
   Trip,
@@ -66,7 +65,6 @@ export function downloadCompleteReportPdf(
   trip: Trip,
   summary: TripFinancialSummary,
   members: Member[],
-  contributions: Contribution[],
   expenses: Expense[]
 ) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -81,19 +79,13 @@ export function downloadCompleteReportPdf(
       [
         'Total Members',
         String(summary.totalMembers),
-        'Total Expected Fund',
-        pdfMoney(summary.totalExpectedFundMinor, c),
-      ],
-      [
-        'Total Fund Collected',
+        'Total Trip Fund',
         pdfMoney(summary.totalCollectedFundMinor, c),
-        'Pending Contributions',
-        pdfMoney(summary.pendingContributionsMinor, c),
       ],
       [
         'Total Trip Expenses',
         pdfMoney(summary.totalExpensesMinor, c),
-        'Available Pooled Balance',
+        'Available Balance',
         pdfMoney(summary.availablePooledBalanceMinor, c),
       ],
       [
@@ -204,31 +196,6 @@ export function downloadCompleteReportPdf(
     styles: { fontSize: 8, cellPadding: 2 },
     columnStyles: { 5: { halign: 'right', fontStyle: 'bold' } },
   });
-
-  // Contribution history log
-  if (contributions.length > 0) {
-    const cStartY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 8;
-    const cY = cStartY > 245 ? (() => { doc.addPage(); return 18; })() : cStartY;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text('Contribution Receipts Log', 14, cY);
-
-    autoTable(doc, {
-      startY: cY + 3,
-      head: [['Date', 'Member', 'Method', 'Reference', 'Amount']],
-      body: contributions.map((ct) => [
-        formatShortDate(ct.paymentDate),
-        memberMap.get(ct.memberId) ?? 'Member',
-        ct.paymentMethod,
-        ct.transactionRef || '-',
-        pdfMoney(ct.amountMinor, c),
-      ]),
-      theme: 'striped',
-      headStyles: { fillColor: [19, 78, 61], textColor: 255, fontSize: 8 },
-      styles: { fontSize: 8, cellPadding: 2 },
-      columnStyles: { 4: { halign: 'right', fontStyle: 'bold' } },
-    });
-  }
 
   addPageFooters(doc);
   doc.save(`${trip.name.toLowerCase().replace(/\s+/g, '-')}-complete-report.pdf`);
@@ -347,20 +314,15 @@ export function exportExpensesCsv(trip: Trip, expenses: Expense[], members: Memb
   );
 }
 
-export function exportContributionsCsv(trip: Trip, contributions: Contribution[], members: Member[]) {
-  const memberMap = new Map(members.map((m) => [m.id, m.fullName]));
+export function exportContributionsCsv(trip: Trip, summary: TripFinancialSummary) {
   const slug = trip.name.toLowerCase().replace(/\s+/g, '-');
   downloadCsvFile(
     `${slug}-contributions.csv`,
-    ['Payment Date', 'Member', 'Amount', 'Currency', 'Method', 'Reference', 'Notes'],
-    contributions.map((c) => [
-      c.paymentDate,
-      memberMap.get(c.memberId) ?? '',
-      (c.amountMinor / 100).toFixed(2),
+    ['Member', 'Fund', 'Currency'],
+    summary.memberSummaries.map((m) => [
+      m.fullName,
+      (m.totalContributedMinor / 100).toFixed(2),
       trip.currency,
-      c.paymentMethod,
-      c.transactionRef ?? '',
-      c.notes ?? '',
     ])
   );
 }

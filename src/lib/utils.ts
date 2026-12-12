@@ -110,7 +110,7 @@ export function getTripProgress(startDate: string, endDate: string): TripProgres
       daysLeft: 0,
       phase: 'ended',
       label: `Ended · ${totalDays} ${totalDays === 1 ? 'day' : 'days'}`,
-      tileLabel: 'Ready to settle up',
+      tileLabel: 'Trip ended',
       isLastDayOrPast: true,
     };
   }
@@ -125,7 +125,7 @@ export function getTripProgress(startDate: string, endDate: string): TripProgres
     label: `Day ${currentDay} of ${totalDays}`,
     tileLabel:
       daysLeft === 0
-        ? 'Last day · settle up'
+        ? 'Last day of trip'
         : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} to go`,
     isLastDayOrPast: daysLeft === 0,
   };

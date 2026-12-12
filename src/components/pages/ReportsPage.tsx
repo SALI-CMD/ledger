@@ -45,7 +45,6 @@ export function ReportsPage() {
     activeTrip,
     tripCategories,
     tripMembers,
-    tripContributions,
     tripExpenses,
     tripSettlements,
     tripSharedReports,
@@ -88,12 +87,12 @@ export function ReportsPage() {
     return calculateTripFinancials({
       trip: activeTrip,
       members: tripMembers,
-      contributions: tripContributions,
+      contributions: [],
       expenses: filteredExpenses,
       categories: tripCategories,
       settlements: tripSettlements,
     });
-  }, [activeTrip, tripMembers, tripContributions, filteredExpenses, tripCategories, tripSettlements]);
+  }, [activeTrip, tripMembers, filteredExpenses, tripCategories, tripSettlements]);
 
   if (!activeTrip || !reportSummary) {
     return (
@@ -163,7 +162,6 @@ export function ReportsPage() {
                 activeTrip,
                 reportSummary,
                 tripMembers,
-                tripContributions,
                 filteredExpenses
               )
             }
@@ -207,7 +205,7 @@ export function ReportsPage() {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => exportContributionsCsv(activeTrip, tripContributions, tripMembers)}
+            onClick={() => exportContributionsCsv(activeTrip, reportSummary)}
           >
             Contributions CSV
           </Button>
@@ -288,7 +286,7 @@ export function ReportsPage() {
         <Card>
           <CardContent className="p-3.5">
             <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Fund Collected
+              Total Fund
             </p>
             <p className="font-display text-lg font-extrabold tabular-nums text-[#134E3D] dark:text-[#6EE7B7] mt-0.5">
               {formatCurrency(reportSummary.totalCollectedFundMinor, c)}
@@ -413,7 +411,7 @@ export function ReportsPage() {
       {/* Member Settlement Summary */}
       <Card>
         <CardHeader>
-          <CardTitle>Settle Up — Member Settlement Statement</CardTitle>
+          <CardTitle>Member Settlement Statement</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {/* Mobile Settlement Cards (Zero horizontal scroll) */}
@@ -782,7 +780,7 @@ export function ReportsPage() {
                   checked={includeScreenshots}
                   onChange={(e) => setIncludeScreenshots(e.target.checked)}
                 />
-                <span>Include payment screenshots & receipts (hidden by default)</span>
+                <span>Include expense receipts (hidden by default)</span>
               </label>
             </div>
 

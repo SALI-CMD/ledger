@@ -79,6 +79,7 @@ export async function fetchUserDataFromSupabase(userId: string): Promise<UserSco
     fullName: String(m.full_name),
     phone: m.phone ? String(m.phone) : undefined,
     expectedContributionMinor: Number(m.expected_contribution_minor ?? 0),
+    fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
     notes: m.notes ? String(m.notes) : undefined,
     createdAt: String(m.created_at),
   }));

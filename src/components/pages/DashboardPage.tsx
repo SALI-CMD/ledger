@@ -1,8 +1,6 @@
 import { useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownLeft,
-  ArrowRight,
   Calendar,
   CheckCircle2,
   Circle,
@@ -12,7 +10,6 @@ import {
   Paperclip,
   Plus,
   Receipt,
-  Scale,
   Sparkles,
   UserPlus,
   Users,
@@ -25,13 +22,12 @@ import { CategoryIcon } from '@/components/ui/category-icon';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { formatCurrency } from '@/lib/currency';
 import { formatShortDate, getTripProgress } from '@/lib/utils';
-import type { Contribution, Expense } from '@/types';
+import type { Expense } from '@/types';
 
 interface DashboardPageProps {
-  onAddFund: () => void;
+  onOpenContributions: () => void;
   onAddExpense: () => void;
   onEditExpense: (expense: Expense) => void;
-  onEditContribution: (contribution: Contribution) => void;
   onAddMember: () => void;
   onViewReport: () => void;
   onCreateTrip: () => void;
@@ -39,10 +35,9 @@ interface DashboardPageProps {
 }
 
 export function DashboardPage({
-  onAddFund,
+  onOpenContributions,
   onAddExpense,
   onEditExpense,
-  onEditContribution,
   onAddMember,
   onViewReport,
   onCreateTrip,
@@ -53,7 +48,6 @@ export function DashboardPage({
     isDemoMode,
     activeTrip,
     activeSummary,
-    tripContributions,
     tripExpenses,
     tripMembers,
     exitDemo,
@@ -134,22 +128,7 @@ export function DashboardPage({
   const progress = getTripProgress(activeTrip.startDate, activeTrip.endDate);
   const memberNameMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
   const expenseMap = new Map(tripExpenses.map((e) => [e.id, e]));
-  const contributionMap = new Map(tripContributions.map((ct) => [ct.id, ct]));
   const organizerFirstName = user?.fullName?.split(' ')[0] || 'Organizer';
-
-  // Pending member names for merged Contributions tile
-  const unpaidMembers = activeSummary.memberSummaries.filter(
-    (m) => m.remainingContributionDueMinor > 0
-  );
-  const unpaidPreview =
-    unpaidMembers.length === 0
-      ? `All ${activeSummary.totalMembers} members paid`
-      : unpaidMembers.length <= 2
-        ? `Pending: ${unpaidMembers.map((m) => m.fullName.split(' ')[0]).join(', ')}`
-        : `Pending: ${unpaidMembers
-            .slice(0, 2)
-            .map((m) => m.fullName.split(' ')[0])
-            .join(', ')} +${unpaidMembers.length - 2} more`;
 
   // Show budget bar only if a distinct spending cap is configured (different from expected contributions)
   const hasSeparateBudget =
@@ -159,26 +138,16 @@ export function DashboardPage({
   // Onboarding checklist when active trip setup is incomplete
   const needsOnboarding =
     !activeTrip.readOnly &&
-    (tripMembers.length === 0 || tripContributions.length === 0 || tripExpenses.length === 0);
+    (tripMembers.length === 0 || activeSummary.totalCollectedFundMinor === 0 || tripExpenses.length === 0);
 
-  // Last-day / post-trip settle up prompt
-  const showSettleUpPrompt =
-    !isDemoTrip &&
-    (progress.isLastDayOrPast || activeTrip.status === 'completed') &&
-    (activeSummary.availablePooledBalanceMinor !== 0 ||
-      activeSummary.pendingReimbursementsMinor > 0);
-  const showDemoSettleCta =
-    isDemoTrip && (progress.isLastDayOrPast || activeTrip.status === 'completed');
-
-  // Combine recent contributions & expenses into scannable, tappable feed
-  const recentTransactions = [
-    ...tripExpenses.map((e) => {
+  // Scannable recent expenses feed
+  const recentTransactions = tripExpenses
+    .map((e) => {
       const payerName = e.paidByMemberId
         ? memberNameMap.get(e.paidByMemberId)?.split(' ')[0] ?? 'Member'
         : organizerFirstName;
       return {
         id: e.id,
-        kind: 'expense' as const,
         title: e.title,
         categoryName: e.categoryName,
         payerText:
@@ -189,21 +158,7 @@ export function DashboardPage({
         amountMinor: e.amountMinor,
         date: e.dateTime,
       };
-    }),
-    ...tripContributions.map((ct) => {
-      const memberFirst = memberNameMap.get(ct.memberId)?.split(' ')[0] ?? 'Member';
-      return {
-        id: ct.id,
-        kind: 'contribution' as const,
-        title: `Contribution · ${memberNameMap.get(ct.memberId) ?? 'Member'}`,
-        categoryName: 'Contribution',
-        payerText: `Paid by ${memberFirst} · ${ct.paymentMethod}`,
-        hasReceipt: Boolean(ct.screenshotUrl),
-        amountMinor: ct.amountMinor,
-        date: `${ct.paymentDate}T23:59:00`,
-      };
-    }),
-  ]
+    })
     .sort((a, b) => b.date.localeCompare(a.date))
     .slice(0, 6);
 
@@ -346,33 +301,6 @@ export function DashboardPage({
         </CardContent>
       </Card>
 
-      {/* Prominent Settle Up Step on Last Day / Completed */}
-      {(showSettleUpPrompt || showDemoSettleCta) && (
-        <Card className="border-[#134E3D]/30 bg-[#DCEFE5]/50 dark:border-[#2D8A6B]/40 dark:bg-[#193229]/50">
-          <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#134E3D] text-white dark:bg-[#2D8A6B]">
-                <Scale className="h-5 w-5" />
-              </div>
-              <div>
-                <p className="font-display text-sm font-bold text-[#134E3D] dark:text-[#BCE3D1]">
-                  {progress.phase === 'ended' || activeTrip.status === 'completed'
-                    ? 'Trip ended — Ready to settle up'
-                    : 'Last day of trip — Time to settle up'}
-                </p>
-                <p className="text-xs text-[#244E40] dark:text-[#A8B9B1]">
-                  Review each member&apos;s refund or payable amount and mark settlements complete.
-                </p>
-              </div>
-            </div>
-            <Button onClick={onViewReport} className="shrink-0">
-              Settle up
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
       {/* First-Time 3-Step Trip Setup Checklist */}
       {needsOnboarding && (
         <Card>
@@ -399,20 +327,20 @@ export function DashboardPage({
             </button>
             <button
               type="button"
-              onClick={onAddFund}
+              onClick={onOpenContributions}
               disabled={tripMembers.length === 0}
               className="w-full min-h-[44px] flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] px-3.5 py-2.5 text-left hover:bg-[var(--muted)] disabled:opacity-50 transition-smooth cursor-pointer"
             >
               <div className="flex items-center gap-2.5 text-sm font-semibold">
-                {tripContributions.length > 0 ? (
+                {activeSummary.totalCollectedFundMinor > 0 ? (
                   <CheckCircle2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
                 ) : (
                   <Circle className="h-4 w-4 text-[var(--muted-foreground)]" />
                 )}
-                <span>2. Record contributions ({tripContributions.length})</span>
+                <span>2. Set member contributions</span>
               </div>
               <span className="text-xs font-semibold text-[#134E3D] dark:text-[#6EE7B7]">
-                Record
+                Edit
               </span>
             </button>
             <button
@@ -453,10 +381,10 @@ export function DashboardPage({
               variant="secondary"
               size="lg"
               className="w-full rounded-2xl"
-              onClick={onAddFund}
+              onClick={onOpenContributions}
             >
               <Wallet className="h-4 w-4" />
-              Record contribution
+              Contributions
             </Button>
             <Button
               variant="outline"
@@ -473,42 +401,34 @@ export function DashboardPage({
 
       {/* Consolidated Non-Redundant KPI Tiles */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {/* Merged Contributions Tile */}
+        {/* Total Fund Tile */}
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-semibold text-[var(--muted-foreground)]">
-              Contributions
+              Total fund
             </p>
-            <p className="font-display text-xl font-extrabold tabular-nums mt-1">
-              {formatCurrency(activeSummary.totalCollectedFundMinor, c)}{' '}
-              <span className="text-sm font-semibold text-[var(--muted-foreground)]">
-                of {formatCurrency(activeSummary.totalExpectedFundMinor, c)}
-              </span>
+            <p className="font-display text-xl font-extrabold tabular-nums text-[#134E3D] dark:text-[#6EE7B7] mt-1">
+              {formatCurrency(activeSummary.totalCollectedFundMinor, c)}
             </p>
-            <p
-              className={`text-xs font-semibold mt-1 ${
-                unpaidMembers.length > 0
-                  ? 'text-red-600 dark:text-red-400'
-                  : 'text-[#134E3D] dark:text-[#6EE7B7]'
-              }`}
-            >
-              {unpaidPreview}
+            <p className="text-xs font-medium text-[var(--muted-foreground)] mt-1">
+              {activeSummary.totalMembers}{' '}
+              {activeSummary.totalMembers === 1 ? 'member' : 'members'}
             </p>
           </CardContent>
         </Card>
 
-        {/* Remaining Balance + Days Left Tile */}
+        {/* Available Balance Tile (= total fund - total expenses) */}
         <Card>
           <CardContent className="p-4">
             <p className="text-xs font-semibold text-[var(--muted-foreground)]">
-              Remaining Pool &amp; Pace
+              Available balance
             </p>
             <p
               className={`font-display text-xl font-extrabold tabular-nums mt-1 ${
                 balanceNegative ? 'text-red-600 dark:text-red-400' : ''
               }`}
             >
-              {formatCurrency(activeSummary.availablePooledBalanceMinor, c)} left
+              {formatCurrency(activeSummary.availablePooledBalanceMinor, c)}
             </p>
             <p className="text-xs font-medium text-[var(--muted-foreground)] mt-1">
               {progress.tileLabel}
@@ -625,31 +545,24 @@ export function DashboardPage({
           <CardContent>
             {recentTransactions.length === 0 ? (
               <div className="py-10 text-center text-sm text-[var(--muted-foreground)]">
-                Transactions will appear here once contributions or expenses are added.
+                Expenses will appear here once recorded.
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)]">
                 {recentTransactions.map((tx) => {
                   const catColor =
-                    tx.kind === 'expense'
-                      ? activeSummary.categoryBreakdown.find(
-                          (b) => b.categoryName === tx.categoryName
-                        )?.color ?? '#64748B'
-                      : '#134E3D';
+                    activeSummary.categoryBreakdown.find(
+                      (b) => b.categoryName === tx.categoryName
+                    )?.color ?? '#64748B';
                   const handleRowClick = () => {
                     if (isReadOnly) return;
-                    if (tx.kind === 'expense') {
-                      const exp = expenseMap.get(tx.id);
-                      if (exp) onEditExpense(exp);
-                    } else {
-                      const ct = contributionMap.get(tx.id);
-                      if (ct) onEditContribution(ct);
-                    }
+                    const exp = expenseMap.get(tx.id);
+                    if (exp) onEditExpense(exp);
                   };
 
                   return (
                     <button
-                      key={`${tx.kind}-${tx.id}`}
+                      key={tx.id}
                       type="button"
                       onClick={handleRowClick}
                       disabled={isReadOnly}
@@ -661,11 +574,7 @@ export function DashboardPage({
                           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
                           style={{ backgroundColor: catColor }}
                         >
-                          {tx.kind === 'contribution' ? (
-                            <ArrowDownLeft className="h-4 w-4" />
-                          ) : (
-                            <CategoryIcon categoryName={tx.categoryName} className="h-4 w-4" />
-                          )}
+                          <CategoryIcon categoryName={tx.categoryName} className="h-4 w-4" />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
@@ -686,15 +595,8 @@ export function DashboardPage({
                         </div>
                       </div>
                       <div className="text-right shrink-0">
-                        <p
-                          className={`text-sm font-bold tabular-nums ${
-                            tx.kind === 'contribution'
-                              ? 'text-[#134E3D] dark:text-[#6EE7B7]'
-                              : 'text-[var(--foreground)]'
-                          }`}
-                        >
-                          {tx.kind === 'contribution' ? '+' : '-'}
-                          {formatCurrency(tx.amountMinor, c)}
+                        <p className="text-sm font-bold tabular-nums text-[var(--foreground)]">
+                          -{formatCurrency(tx.amountMinor, c)}
                         </p>
                         <p className="text-[11px] text-[var(--muted-foreground)]">
                           {formatShortDate(tx.date.slice(0, 10))}

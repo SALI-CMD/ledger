@@ -274,4 +274,44 @@ describe('TripLedger Financial Calculations', () => {
     expect(pctSplits.reduce((s, x) => s + x.amountMinor, 0)).toBe(10000);
     expect(derivePaymentStatus(250000, 250000)).toBe('Fully Paid');
   });
+
+  it('uses member.fundMinor for total fund, available balance, and member settlements', () => {
+    const members: Member[] = [
+      { id: 'm-1', tripId: 'trip-wayanad', fullName: 'Aarav', expectedContributionMinor: 0, fundMinor: toMinorUnits(2000), createdAt: '' },
+      { id: 'm-2', tripId: 'trip-wayanad', fullName: 'Diya', expectedContributionMinor: 0, fundMinor: 0, createdAt: '' },
+    ];
+    const expenses: Expense[] = [
+      {
+        id: 'e-1',
+        tripId: 'trip-wayanad',
+        title: 'Dinner',
+        amountMinor: toMinorUnits(800),
+        categoryId: 'cat-food',
+        categoryName: 'Food',
+        dateTime: '2026-12-10T12:00:00Z',
+        paymentMethod: 'UPI',
+        paymentSource: 'pooled_fund',
+        splitType: 'equal_all',
+        splits: buildEqualSplits('e-1', toMinorUnits(800), ['m-1', 'm-2']),
+        createdAt: '',
+        updatedAt: '',
+      },
+    ];
+
+    const summary = calculateTripFinancials({
+      trip: baseTrip,
+      members,
+      contributions: [],
+      expenses,
+      categories: baseCategories,
+      settlements: [],
+    });
+
+    expect(summary.totalCollectedFundMinor).toBe(toMinorUnits(2000));
+    expect(summary.availablePooledBalanceMinor).toBe(toMinorUnits(1200));
+    expect(summary.memberSummaries[0].totalContributedMinor).toBe(toMinorUnits(2000));
+    expect(summary.memberSummaries[0].refundAmountMinor).toBe(toMinorUnits(1600));
+    expect(summary.memberSummaries[1].totalContributedMinor).toBe(0);
+    expect(summary.memberSummaries[1].additionalPayableMinor).toBe(toMinorUnits(400));
+  });
 });

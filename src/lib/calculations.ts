@@ -114,18 +114,26 @@ export function calculateTripFinancials(
     0
   );
 
-  // Sum contributions per member
-  const contributedByMember = new Map<string, number>();
+  // Resolve each member's total fund: prefer `member.fundMinor` when set,
+  // falling back to summing legacy `contributions` for pre-migration records.
+  const legacyByMember = new Map<string, number>();
   for (const c of contributions) {
-    contributedByMember.set(
+    legacyByMember.set(
       c.memberId,
-      (contributedByMember.get(c.memberId) ?? 0) + c.amountMinor
+      (legacyByMember.get(c.memberId) ?? 0) + c.amountMinor
     );
   }
-  const totalCollectedFundMinor = contributions.reduce(
-    (sum, c) => sum + c.amountMinor,
-    0
-  );
+
+  const contributedByMember = new Map<string, number>();
+  let totalCollectedFundMinor = 0;
+  for (const m of members) {
+    const memberFund =
+      typeof m.fundMinor === 'number'
+        ? Math.max(0, m.fundMinor)
+        : (legacyByMember.get(m.id) ?? 0);
+    contributedByMember.set(m.id, memberFund);
+    totalCollectedFundMinor += memberFund;
+  }
 
   const pendingContributionsMinor = members.reduce((sum, m) => {
     const paid = contributedByMember.get(m.id) ?? 0;

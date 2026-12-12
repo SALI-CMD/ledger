@@ -93,10 +93,11 @@ interface TripLedgerContextValue {
   addCategory: (tripId: string, name: string, budgetMinor?: number, color?: string) => Category;
   updateCategoryBudget: (categoryId: string, budgetMinor: number) => void;
 
-  // Actions - Members
+  // Actions - Members & Member Fund
   addMember: (tripId: string, input: Omit<Member, 'id' | 'tripId' | 'createdAt'>) => Member;
   addMembersBulk: (tripId: string, entries: { fullName: string; phone?: string; expectedContributionMinor?: number; notes?: string }[]) => Member[];
   updateMember: (memberId: string, updates: Partial<Member>) => void;
+  updateMemberFund: (memberId: string, fundMinor: number) => void;
   deleteMember: (memberId: string) => void;
 
   // Actions - Contributions
@@ -368,6 +369,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 full_name: m.fullName,
                 phone: m.phone ?? null,
                 expected_contribution_minor: m.expectedContributionMinor,
+                fund_minor: m.fundMinor ?? 0,
                 notes: m.notes ?? null,
               });
             } else if (item.entityType === 'contribution' && item.operation === 'upsert') {
@@ -888,6 +890,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     (tripId: string, input: Omit<Member, 'id' | 'tripId' | 'createdAt'>): Member => {
       const member: Member = {
         ...input,
+        fundMinor: input.fundMinor ?? 0,
         id: generateId('mem'),
         tripId,
         createdAt: new Date().toISOString(),
@@ -920,6 +923,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           fullName: e.fullName.trim(),
           phone: e.phone?.trim() || undefined,
           expectedContributionMinor: e.expectedContributionMinor ?? defaultExpected,
+          fundMinor: 0,
           notes: e.notes?.trim() || undefined,
           createdAt: now,
         }));
@@ -947,6 +951,25 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       members: prev.members.map((m) => (m.id === memberId ? { ...m, ...updates } : m)),
     }));
   }, []);
+
+  const updateMemberFund = useCallback(
+    (memberId: string, fundMinor: number) => {
+      const sanitized = Math.max(0, Math.round(fundMinor));
+      let updatedMember: Member | null = null;
+      setData((prev) => ({
+        ...prev,
+        members: prev.members.map((m) => {
+          if (m.id !== memberId) return m;
+          updatedMember = { ...m, fundMinor: sanitized };
+          return updatedMember;
+        }),
+      }));
+      if (updatedMember) {
+        void queueMutation('member', 'upsert', updatedMember);
+      }
+    },
+    [queueMutation]
+  );
 
   const deleteMember = useCallback(
     (memberId: string) => {
@@ -1352,6 +1375,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             fullName: String(m.full_name),
             phone: m.phone ? String(m.phone) : undefined,
             expectedContributionMinor: Number(m.expected_contribution_minor),
+            fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,
             notes: m.notes ? String(m.notes) : undefined,
             createdAt: String(m.created_at),
           }));
@@ -1521,6 +1545,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     addMember,
     addMembersBulk,
     updateMember,
+    updateMemberFund,
     deleteMember,
     addContribution,
     updateContribution,

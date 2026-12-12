@@ -163,4 +163,66 @@ describe('Per-user storage isolation & demo sandboxing', () => {
     expect(cleaned.trips.map((t) => t.id)).toEqual(['trip-own']);
     expect(cleaned.activeTripId).toBe('trip-own');
   });
+
+  it('6. Migrates legacy contributions once into member.fundMinor without deleting old contributions and preserves 0', async () => {
+    const ownTrip = makeTrip('trip-mig', 'google-user-1', 'Munnar');
+    await saveUserScopedData('google-user-1', {
+      ...createEmptyUserData(),
+      trips: [ownTrip],
+      members: [
+        {
+          id: 'mem-1',
+          tripId: 'trip-mig',
+          fullName: 'Arjun',
+          expectedContributionMinor: 250000,
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: 'mem-2',
+          tripId: 'trip-mig',
+          fullName: 'Priya',
+          expectedContributionMinor: 250000,
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      contributions: [
+        {
+          id: 'c-1',
+          tripId: 'trip-mig',
+          memberId: 'mem-1',
+          amountMinor: 150000,
+          paymentDate: '2026-12-02',
+          paymentMethod: 'UPI',
+          createdAt: '',
+        },
+        {
+          id: 'c-2',
+          tripId: 'trip-mig',
+          memberId: 'mem-1',
+          amountMinor: 100000,
+          paymentDate: '2026-12-03',
+          paymentMethod: 'Cash',
+          createdAt: '',
+        },
+      ],
+      activeTripId: 'trip-mig',
+    });
+
+    const migrated = await loadUserScopedData('google-user-1');
+    expect(migrated.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(250000);
+    expect(migrated.members.find((m) => m.id === 'mem-2')?.fundMinor).toBe(0);
+    // Old contributions are preserved until user confirms migration
+    expect(migrated.contributions).toHaveLength(2);
+
+    // Editing mem-1 fundMinor to 0 (empty field) must persist and NOT revert to legacy contributions
+    await saveUserScopedData('google-user-1', {
+      ...migrated,
+      members: migrated.members.map((m) =>
+        m.id === 'mem-1' ? { ...m, fundMinor: 0 } : m
+      ),
+    });
+
+    const reloaded = await loadUserScopedData('google-user-1');
+    expect(reloaded.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(0);
+  });
 });
