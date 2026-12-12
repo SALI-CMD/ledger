@@ -11,9 +11,6 @@ import type {
   UserProfile,
 } from '@/types';
 
-export const DEMO_USER_ID = 'demo-sandbox-organizer';
-export const DEMO_TRIP_ID = 'demo-wayanad-trip';
-
 export interface UserScopedData {
   trips: Trip[];
   categories: Category[];
@@ -84,7 +81,7 @@ function userLocalStorageKey(userId: string): string {
 
 /**
  * Purges legacy global unscoped storage ('app_state' and 'triple_ledger_backup')
- * so pre-fix cached demo data can never leak into a real user's account.
+ * so stale unscoped cache cannot bleed across accounts.
  */
 export async function purgeLegacyGlobalState(): Promise<void> {
   try {
@@ -129,19 +126,17 @@ export function migrateContributionsToMemberFund(data: UserScopedData): UserScop
 }
 
 /**
- * Sanitizes loaded data so only trips owned by `userId` (and never demo data)
- * are returned, `activeTripId` is valid for this user, and legacy contributions
- * are migrated once into `member.fundMinor`.
+ * Sanitizes loaded data so only trips owned by `userId` are returned,
+ * `activeTripId` is valid for this user, and legacy contributions are
+ * migrated once into `member.fundMinor`.
  */
 export function sanitizeUserScopedData(
   raw: Partial<UserScopedData> | null | undefined,
   userId: string
 ): UserScopedData {
-  if (!raw) return createEmptyUserData();
+  if (!raw || !userId) return createEmptyUserData();
 
-  const trips = (raw.trips ?? []).filter(
-    (t) => t.organizerId === userId && t.id !== DEMO_TRIP_ID
-  );
+  const trips = (raw.trips ?? []).filter((t) => t.organizerId === userId);
   const tripIds = new Set(trips.map((t) => t.id));
   const expenses = (raw.expenses ?? []).filter((e) => tripIds.has(e.tripId));
 
@@ -167,7 +162,7 @@ export function sanitizeUserScopedData(
 }
 
 export async function loadUserScopedData(userId: string): Promise<UserScopedData> {
-  if (!userId || userId === DEMO_USER_ID) {
+  if (!userId) {
     return createEmptyUserData();
   }
   try {
@@ -196,10 +191,7 @@ export async function saveUserScopedData(
   userId: string,
   data: UserScopedData
 ): Promise<void> {
-  if (!userId || userId === DEMO_USER_ID) {
-    // Demo data lives strictly in its own in-memory sandbox and is never persisted to user storage.
-    return;
-  }
+  if (!userId) return;
   const clean = sanitizeUserScopedData(data, userId);
   try {
     const db = await getDb();
@@ -219,7 +211,7 @@ export function loadLocalSessionUser(): UserProfile | null {
     const raw = localStorage.getItem(LOCAL_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as UserProfile;
-    if (!parsed?.id || parsed.id === DEMO_USER_ID) return null;
+    if (!parsed?.id) return null;
     return parsed;
   } catch {
     return null;
@@ -228,7 +220,7 @@ export function loadLocalSessionUser(): UserProfile | null {
 
 export function saveLocalSessionUser(user: UserProfile | null): void {
   try {
-    if (!user || user.id === DEMO_USER_ID) {
+    if (!user) {
       localStorage.removeItem(LOCAL_SESSION_KEY);
     } else {
       localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
@@ -239,7 +231,7 @@ export function saveLocalSessionUser(user: UserProfile | null): void {
 }
 
 export async function enqueueSyncItem(item: OfflineSyncItem): Promise<void> {
-  if (!item.userId || item.userId === DEMO_USER_ID) return;
+  if (!item.userId) return;
   try {
     const db = await getDb();
     await db.put('syncQueue', item);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Link2, Lock, Mail, Moon, Play, Sun, User, Wallet } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, Link2, Lock, Mail, Moon, Sun, User, Wallet } from 'lucide-react';
 import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -37,7 +37,6 @@ export function AuthScreen() {
     signUpWithEmail,
     signInWithGoogle,
     sendPasswordReset,
-    launchDemo,
     theme,
     toggleTheme,
     authMode,
@@ -106,29 +105,6 @@ export function AuthScreen() {
           <p className="text-sm font-medium text-[var(--muted-foreground)]">
             Travel Together. Track Better.
           </p>
-        </div>
-
-        {/* Prominent Demo CTA Banner */}
-        <div className="rounded-2xl border border-[#134E3D]/20 bg-[#DCEFE5]/60 p-3.5 dark:border-[#2D8A6B]/40 dark:bg-[#193229]/60">
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-sm font-bold text-[#134E3D] dark:text-[#BCE3D1]">
-                Explore Wayanad Trip sample
-              </p>
-              <p className="text-xs text-[#244E40] dark:text-[#A8B9B1]">
-                10 members · ₹25,000 pooled · live splits
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              className="shrink-0 min-h-[44px] px-3.5"
-              onClick={launchDemo}
-            >
-              <Play className="h-3.5 w-3.5" />
-              Launch Instant Demo
-            </Button>
-          </div>
         </div>
 
         <Card className="border-[var(--border)] shadow-md">

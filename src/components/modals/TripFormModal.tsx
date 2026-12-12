@@ -122,7 +122,7 @@ export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModal
               <Label htmlFor="trip-name">Trip Name</Label>
               <Input
                 id="trip-name"
-                placeholder="Wayanad Trip"
+                placeholder="e.g., Munnar Weekend"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
@@ -132,7 +132,7 @@ export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModal
               <Label htmlFor="trip-dest">Destination</Label>
               <Input
                 id="trip-dest"
-                placeholder="Wayanad, Kerala"
+                placeholder="e.g., Munnar, Kerala"
                 value={destination}
                 onChange={(e) => setDestination(e.target.value)}
                 required

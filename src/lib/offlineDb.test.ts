@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createDemoDataset } from './demoData';
 import {
   createEmptyUserData,
-  DEMO_TRIP_ID,
-  DEMO_USER_ID,
   loadLocalSessionUser,
   loadUserScopedData,
   purgeLegacyGlobalState,
@@ -62,19 +59,18 @@ function makeTrip(id: string, organizerId: string, name: string): Trip {
   };
 }
 
-describe('Per-user storage isolation & demo sandboxing', () => {
+describe('Per-user storage isolation & contributions migration', () => {
   beforeEach(() => {
     installLocalStorageMock();
   });
 
-  it('1. Brand-new Google account gets an empty state and purges legacy Wayanad cache', async () => {
-    const legacyDemo = createDemoDataset('local-organizer-1');
+  it('1. Brand-new Google account gets an empty state and purges legacy unscoped cache', async () => {
     localStorage.setItem(
       'triple_ledger_backup',
       JSON.stringify({
-        user: { id: 'local-organizer-1', email: 'organizer@tripleledger.app', fullName: 'Arjun Nair' },
-        trips: [legacyDemo.trip],
-        activeTripId: legacyDemo.trip.id,
+        user: { id: 'legacy-1', email: 'old@example.com', fullName: 'Legacy User' },
+        trips: [makeTrip('legacy-trip', 'legacy-1', 'Legacy Trip')],
+        activeTripId: 'legacy-trip',
       })
     );
 
@@ -86,28 +82,7 @@ describe('Per-user storage isolation & demo sandboxing', () => {
     expect(user1Data.activeTripId).toBeNull();
   });
 
-  it('2. Demo sandbox never writes to user storage and never leaks into Google sign-in', async () => {
-    const demo = createDemoDataset(DEMO_USER_ID);
-    await saveUserScopedData(DEMO_USER_ID, {
-      ...createEmptyUserData(),
-      trips: [demo.trip],
-      activeTripId: demo.trip.id,
-    });
-    saveLocalSessionUser({
-      id: DEMO_USER_ID,
-      email: 'demo@tripleledger.app',
-      fullName: 'Demo',
-      defaultCurrency: 'INR',
-      createdAt: '',
-    });
-
-    expect(loadLocalSessionUser()).toBeNull();
-    const googleUserData = await loadUserScopedData('google-user-1');
-    expect(googleUserData.trips).toEqual([]);
-    expect(googleUserData.activeTripId).toBeNull();
-  });
-
-  it('3. Google account keeps its own "Test" trip across sign-out and demo session', async () => {
+  it('2. Existing account restores its own trip across sign-out and sign-in', async () => {
     const testTrip = makeTrip('trip-test-1', 'google-user-1', 'Test');
     await saveUserScopedData('google-user-1', {
       ...createEmptyUserData(),
@@ -115,17 +90,15 @@ describe('Per-user storage isolation & demo sandboxing', () => {
       activeTripId: testTrip.id,
     });
 
-    // Simulate entering demo (in-memory only) and exiting
-    const demo = createDemoDataset(DEMO_USER_ID);
-    expect(demo.trip.id).toBe(DEMO_TRIP_ID);
+    saveLocalSessionUser(null);
+    expect(loadLocalSessionUser()).toBeNull();
 
-    // Sign back into google-user-1
     const restored = await loadUserScopedData('google-user-1');
     expect(restored.trips.map((t) => t.name)).toEqual(['Test']);
     expect(restored.activeTripId).toBe('trip-test-1');
   });
 
-  it('4. Two different Google accounts in the same browser never see each other’s data', async () => {
+  it('3. Two different Google accounts in the same browser never see each other’s data', async () => {
     const tripA = makeTrip('trip-a', 'google-user-a', 'Goa Trip');
     const tripB = makeTrip('trip-b', 'google-user-b', 'Coorg Trip');
 
@@ -147,15 +120,14 @@ describe('Per-user storage isolation & demo sandboxing', () => {
     expect(loadedB.trips.map((t) => t.name)).toEqual(['Coorg Trip']);
   });
 
-  it('5. Sanitizer strips foreign trips, demo trip, and stale activeTripId', () => {
+  it('4. Sanitizer strips foreign trips and stale activeTripId', () => {
     const ownTrip = makeTrip('trip-own', 'google-user-1', 'Own Trip');
     const foreignTrip = makeTrip('trip-foreign', 'google-user-2', 'Foreign Trip');
-    const demo = createDemoDataset('google-user-1');
 
     const cleaned = sanitizeUserScopedData(
       {
-        trips: [ownTrip, foreignTrip, demo.trip],
-        activeTripId: DEMO_TRIP_ID,
+        trips: [ownTrip, foreignTrip],
+        activeTripId: 'trip-foreign',
       },
       'google-user-1'
     );
@@ -164,7 +136,7 @@ describe('Per-user storage isolation & demo sandboxing', () => {
     expect(cleaned.activeTripId).toBe('trip-own');
   });
 
-  it('6. Migrates legacy contributions once into member.fundMinor without deleting old contributions and preserves 0', async () => {
+  it('5. Migrates legacy contributions once into member.fundMinor without deleting old contributions and preserves 0', async () => {
     const ownTrip = makeTrip('trip-mig', 'google-user-1', 'Munnar');
     await saveUserScopedData('google-user-1', {
       ...createEmptyUserData(),
@@ -211,10 +183,8 @@ describe('Per-user storage isolation & demo sandboxing', () => {
     const migrated = await loadUserScopedData('google-user-1');
     expect(migrated.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(250000);
     expect(migrated.members.find((m) => m.id === 'mem-2')?.fundMinor).toBe(0);
-    // Old contributions are preserved until user confirms migration
     expect(migrated.contributions).toHaveLength(2);
 
-    // Editing mem-1 fundMinor to 0 (empty field) must persist and NOT revert to legacy contributions
     await saveUserScopedData('google-user-1', {
       ...migrated,
       members: migrated.members.map((m) =>

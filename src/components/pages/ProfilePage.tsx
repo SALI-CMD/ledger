@@ -1,17 +1,14 @@
 import { useState } from 'react';
 import {
-  Database,
   Download,
   LogOut,
   Moon,
   RefreshCw,
   Sun,
-  Trash2,
   Upload,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
@@ -26,13 +23,10 @@ export function ProfilePage() {
     signOut,
     theme,
     toggleTheme,
-    isDemoMode,
     isOnline,
     pendingSyncCount,
     isSyncing,
     syncNow,
-    launchDemo,
-    exitDemo,
     exportBackupJson,
     importBackupJson,
     pushToast,
@@ -40,7 +34,6 @@ export function ProfilePage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [defaultCurrency, setDefaultCurrency] = useState(user?.defaultCurrency ?? 'INR');
-  const [confirmClearDemo, setConfirmClearDemo] = useState(false);
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,7 +72,7 @@ export function ProfilePage() {
           Settings &amp; Backup
         </h1>
         <p className="text-sm text-[var(--muted-foreground)]">
-          Manage your profile, theme, offline sync, sample demo data, and JSON backups.
+          Manage your profile, theme, offline sync, and JSON backups.
         </p>
       </div>
 
@@ -134,10 +127,10 @@ export function ProfilePage() {
         </CardContent>
       </Card>
 
-      {/* Offline Sync & Demo Data */}
+      {/* Offline Sync */}
       <Card>
         <CardHeader>
-          <CardTitle>Offline Sync & Demo Dataset</CardTitle>
+          <CardTitle>Offline Sync</CardTitle>
           <CardDescription>
             Status: {isOnline ? 'Online' : 'Offline'} · Pending offline queue: {pendingSyncCount}
           </CardDescription>
@@ -151,27 +144,13 @@ export function ProfilePage() {
             <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
             Sync Pending ({pendingSyncCount})
           </Button>
-          {!isDemoMode ? (
-            <Button variant="secondary" onClick={launchDemo}>
-              <Database className="h-4 w-4" />
-              Launch Instant Demo
-            </Button>
-          ) : (
-            <Button
-              variant="destructiveOutline"
-              onClick={() => setConfirmClearDemo(true)}
-            >
-              <Trash2 className="h-4 w-4" />
-              Exit Demo
-            </Button>
-          )}
         </CardContent>
       </Card>
 
       {/* Data Backup & Restore */}
       <Card>
         <CardHeader>
-          <CardTitle>Data Backup & Restore</CardTitle>
+          <CardTitle>Data Backup &amp; Restore</CardTitle>
           <CardDescription>
             Export all trips, members, contributions, and expenses as JSON or restore from a backup.
           </CardDescription>
@@ -224,15 +203,6 @@ export function ProfilePage() {
           </Button>
         </CardContent>
       </Card>
-
-      <ConfirmDialog
-        open={confirmClearDemo}
-        onOpenChange={setConfirmClearDemo}
-        title="Exit Demo Mode?"
-        description="This will close the isolated Wayanad Trip demo sandbox and return to the sign-in screen."
-        confirmLabel="Exit Demo"
-        onConfirm={exitDemo}
-      />
     </div>
   );
 }

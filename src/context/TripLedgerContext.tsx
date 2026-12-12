@@ -1,12 +1,9 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
 import { calculateTripFinancials, buildEqualSplits } from '@/lib/calculations';
-import { createDemoDataset } from '@/lib/demoData';
 import {
   clearAllOfflineData,
   createEmptyUserData,
-  DEMO_TRIP_ID,
-  DEMO_USER_ID,
   enqueueSyncItem,
   getPendingSyncItems,
   loadLocalSessionUser,
@@ -44,7 +41,7 @@ export interface ToastMessage {
   undoAction?: () => void;
 }
 
-export type SessionKind = 'signed_out' | 'authenticated' | 'demo';
+export type SessionKind = 'signed_out' | 'authenticated';
 
 interface TripLedgerContextValue {
   isReady: boolean;
@@ -54,22 +51,18 @@ interface TripLedgerContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
 
-  // Auth & Sandbox
+  // Auth
   user: UserProfile | null;
   sessionKind: SessionKind;
-  isDemoMode: boolean;
   authMode: 'supabase' | 'local';
   signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithEmail: (email: string, password: string, fullName: string) => Promise<{ error?: string }>;
   signInWithGoogle: () => Promise<{ error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ error?: string }>;
-  launchDemo: () => void;
-  exitDemo: () => void;
-  continueAsDemoOrganizer: () => void;
   updateProfile: (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => Promise<void>;
   signOut: () => Promise<void>;
 
-  // Data (strictly scoped to current user or demo sandbox)
+  // Data (strictly scoped to current user)
   trips: Trip[];
   activeTrip: Trip | null;
   setActiveTripId: (id: string) => void;
@@ -140,9 +133,7 @@ interface TripLedgerContextValue {
     };
   }>;
 
-  // Demo & Backup
-  loadDemoData: () => void;
-  clearDemoData: () => void;
+  // Backup
   exportBackupJson: () => string;
   importBackupJson: (jsonStr: string) => { ok: boolean; error?: string };
   syncNow: () => Promise<void>;
@@ -154,14 +145,6 @@ interface TripLedgerContextValue {
 }
 
 const TripLedgerContext = createContext<TripLedgerContextValue | null>(null);
-
-const DEMO_USER_PROFILE: UserProfile = {
-  id: DEMO_USER_ID,
-  email: 'demo@tripleledger.app',
-  fullName: 'Demo Organizer',
-  defaultCurrency: 'INR',
-  createdAt: '2026-12-01T00:00:00Z',
-};
 
 function mapSupabaseUser(u: {
   id: string;
@@ -234,12 +217,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   /**
-   * Hydrates strictly the given real user's data after clearing any stale/demo state.
+   * Hydrates strictly the given real user's data after clearing any stale/previous state.
    */
   const hydrateAuthenticatedUser = useCallback(async (profile: UserProfile) => {
-    if (!profile.id || profile.id === DEMO_USER_ID) return;
+    if (!profile.id) return;
 
-    // 1. Immediately clear any previous user's or demo's in-memory data
+    // 1. Immediately clear any previous user's in-memory data
     setSessionKind('authenticated');
     setUser(profile);
     setData(createEmptyUserData());
@@ -275,7 +258,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     saveLocalSessionUser(null);
   }, []);
 
-  // Initial load: purge legacy unscoped storage, then restore active user session (never auto-seed demo!)
+  // Initial load: purge legacy unscoped storage, then restore active user session
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -321,10 +304,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     };
   }, [clearSignedOutState, hydrateAuthenticatedUser]);
 
-  // Persist ONLY authenticated real users' data into their own user-namespaced storage
+  // Persist authenticated users' data into their own user-namespaced storage
   useEffect(() => {
     if (!isReady) return;
-    if (sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) return;
+    if (sessionKind !== 'authenticated' || !user) return;
     void saveUserScopedData(user.id, {
       ...data,
       lastUpdatedAt: new Date().toISOString(),
@@ -332,7 +315,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, [data, isReady, sessionKind, user]);
 
   const syncNow = useCallback(async () => {
-    if (!navigator.onLine || sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) {
+    if (!navigator.onLine || sessionKind !== 'authenticated' || !user) {
       return;
     }
     const queue = await getPendingSyncItems(user.id);
@@ -450,7 +433,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       operation: 'upsert' | 'delete',
       payload: unknown
     ) => {
-      if (sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) return;
+      if (sessionKind !== 'authenticated' || !user) return;
       if (!navigator.onLine || (isSupabaseConfigured && supabase)) {
         await enqueueSyncItem({
           id: generateId('sync'),
@@ -485,35 +468,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [user?.fullName]
   );
 
-  // Explicit isolated Demo Sandbox (ONLY launched when user clicks "Launch Instant Demo")
-  const launchDemo = useCallback(() => {
-    const demo = createDemoDataset(DEMO_USER_ID);
-    setSessionKind('demo');
-    setUser(DEMO_USER_PROFILE);
-    setPendingSyncCount(0);
-    setData({
-      trips: [demo.trip],
-      categories: demo.categories,
-      members: demo.members,
-      contributions: demo.contributions,
-      expenses: demo.expenses,
-      settlements: demo.settlements,
-      sharedReports: demo.sharedReports,
-      activityLogs: demo.activityLogs,
-      activeTripId: demo.trip.id,
-      lastUpdatedAt: new Date().toISOString(),
-    });
-  }, []);
-
-  const exitDemo = useCallback(() => {
-    if (sessionKind === 'demo') {
-      clearSignedOutState();
-      return;
-    }
-    // Safety guard if demo trip ever existed in memory
-    setData((prev) => sanitizeUserScopedData(prev, user?.id ?? ''));
-  }, [clearSignedOutState, sessionKind, user?.id]);
-
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<{ error?: string }> => {
       const normalizedEmail = email.trim().toLowerCase();
@@ -533,7 +487,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         return {};
       }
 
-      // Local isolated account (per-email userId, NEVER seeds demo data)
+      // Local isolated account (per-email userId, starts empty)
       const hash = await sha256Hex(normalizedEmail);
       const profile: UserProfile = {
         id: `local-${hash.slice(0, 16)}`,
@@ -591,7 +545,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const signInWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
     if (isSupabaseConfigured && supabase) {
-      // Clear any active demo state before redirecting to Google OAuth
       clearSignedOutState();
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -601,10 +554,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       return {};
     }
 
-    // NEVER silently fall back to demo user on Google sign-in!
     return {
       error:
-        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Use Email sign-in or tap "Launch Instant Demo" to explore sample data.',
+        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Use Email sign-in instead.',
     };
   }, [clearSignedOutState]);
 
@@ -652,13 +604,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   // Strict per-user filtering on derived trips & activeTrip
   const userTrips = useMemo(() => {
     if (!user) return [];
-    if (sessionKind === 'demo') {
-      return data.trips.filter((t) => t.organizerId === DEMO_USER_ID);
-    }
-    return data.trips.filter(
-      (t) => t.organizerId === user.id && t.id !== DEMO_TRIP_ID
-    );
-  }, [data.trips, sessionKind, user]);
+    return data.trips.filter((t) => t.organizerId === user.id);
+  }, [data.trips, user]);
 
   const activeTrip = useMemo(() => {
     if (!userTrips.length) return null;
@@ -728,11 +675,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     (input: Omit<Trip, 'id' | 'organizerId' | 'createdAt' | 'updatedAt' | 'archived' | 'readOnly'>): Trip => {
       const now = new Date().toISOString();
       const tripId = generateId('trip');
-      const ownerId = user?.id ?? DEMO_USER_ID;
+      if (!user) throw new Error('Must be signed in to create a trip.');
       const newTrip: Trip = {
         ...input,
         id: tripId,
-        organizerId: ownerId,
+        organizerId: user.id,
         archived: false,
         readOnly: input.status === 'completed',
         createdAt: now,
@@ -1480,13 +1427,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         if (!parsed || !Array.isArray(parsed.trips) || !Array.isArray(parsed.members)) {
           return { ok: false, error: 'Invalid TripLedger backup file format.' };
         }
-        // Re-assign organizerId of imported trips to the currently signed-in user (excluding demo trip)
+        // Re-assign organizerId of imported trips to the currently signed-in user
         const normalized = sanitizeUserScopedData(
           {
             ...parsed,
-            trips: parsed.trips
-              .filter((t) => t.id !== DEMO_TRIP_ID)
-              .map((t) => ({ ...t, organizerId: user.id })),
+            trips: parsed.trips.map((t) => ({ ...t, organizerId: user.id })),
           },
           user.id
         );
@@ -1513,15 +1458,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     toggleTheme,
     user,
     sessionKind,
-    isDemoMode: sessionKind === 'demo',
     authMode: isSupabaseConfigured ? 'supabase' : 'local',
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
     sendPasswordReset,
-    launchDemo,
-    exitDemo,
-    continueAsDemoOrganizer: launchDemo,
     updateProfile,
     signOut,
     trips: userTrips,
@@ -1561,8 +1502,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     revokeShareLink,
     updateSharePrivacy,
     resolveSharedReport,
-    loadDemoData: launchDemo,
-    clearDemoData: exitDemo,
     exportBackupJson,
     importBackupJson,
     syncNow,

@@ -10,7 +10,6 @@ import {
   Paperclip,
   Plus,
   Receipt,
-  Sparkles,
   UserPlus,
   Users,
   Wallet,
@@ -45,13 +44,10 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const {
     user,
-    isDemoMode,
     activeTrip,
     activeSummary,
     tripExpenses,
     tripMembers,
-    exitDemo,
-    pushToast,
   } = useTripLedger();
 
   const [showMoneyTip, setShowMoneyTip] = useState(false);
@@ -124,7 +120,6 @@ export function DashboardPage({
   }
 
   const c = activeTrip.currency;
-  const isDemoTrip = isDemoMode;
   const progress = getTripProgress(activeTrip.startDate, activeTrip.endDate);
   const memberNameMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
   const expenseMap = new Map(tripExpenses.map((e) => [e.id, e]));
@@ -169,39 +164,6 @@ export function DashboardPage({
 
   return (
     <div className="space-y-5">
-      {/* Demo Mode Marker Banner */}
-      {isDemoTrip && (
-        <div className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" />
-            <div>
-              <p className="text-sm font-bold">Demo mode — Sample Wayanad Trip</p>
-              <p className="text-xs text-amber-900/90 dark:text-amber-200/90">
-                You are viewing sample figures. Create your own trip anytime to track real expenses.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              size="sm"
-              onClick={() => {
-                exitDemo();
-                pushToast({
-                  title: 'Sign in to create your own trip',
-                  description: 'Use Google or Email sign-in to keep your trips saved to your account.',
-                });
-              }}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Create my own trip
-            </Button>
-            <Button size="sm" variant="outline" onClick={exitDemo}>
-              Exit demo
-            </Button>
-          </div>
-        </div>
-      )}
-
       {/* Trip Hero Card */}
       <Card className="overflow-hidden border-[#134E3D]/15 bg-[#134E3D] text-white dark:bg-[#132922]">
         <CardContent className="p-5 sm:p-6">
