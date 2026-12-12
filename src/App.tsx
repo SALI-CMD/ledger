@@ -5,10 +5,8 @@ import { AddExpenseModal } from '@/components/modals/AddExpenseModal';
 import { AddFundModal } from '@/components/modals/AddFundModal';
 import { AddMemberModal } from '@/components/modals/AddMemberModal';
 import { QuickActionsModal } from '@/components/modals/QuickActionsModal';
-import { QuickExpenseModal } from '@/components/modals/QuickExpenseModal';
 import { TripFormModal } from '@/components/modals/TripFormModal';
 import { TripSwitcherModal } from '@/components/modals/TripSwitcherModal';
-import { BudgetsPage } from '@/components/pages/BudgetsPage';
 import { DashboardPage } from '@/components/pages/DashboardPage';
 import { ExpensesPage } from '@/components/pages/ExpensesPage';
 import { MembersPage } from '@/components/pages/MembersPage';
@@ -32,7 +30,6 @@ function MainApp() {
 
   // Modals
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
-  const [quickExpenseOpen, setQuickExpenseOpen] = useState(false);
   const [tripSwitcherOpen, setTripSwitcherOpen] = useState(false);
 
   const [tripFormOpen, setTripFormOpen] = useState(false);
@@ -143,13 +140,15 @@ function MainApp() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenQuickActions={() => setQuickActionsOpen(true)}
-        onOpenQuickExpense={() => setQuickExpenseOpen(true)}
+        onOpenAddExpense={openAddExpense}
         onOpenTripSwitcher={() => setTripSwitcherOpen(true)}
       >
         {activeTab === 'home' && (
           <DashboardPage
             onAddFund={() => openAddFund()}
             onAddExpense={openAddExpense}
+            onEditExpense={openEditExpense}
+            onEditContribution={openEditContribution}
             onAddMember={openAddMember}
             onViewReport={() => setActiveTab('reports')}
             onCreateTrip={openCreateTrip}
@@ -173,7 +172,6 @@ function MainApp() {
             onEditExpense={openEditExpense}
           />
         )}
-        {activeTab === 'budgets' && <BudgetsPage />}
         {activeTab === 'reports' && <ReportsPage />}
         {activeTab === 'profile' && <ProfilePage />}
       </AppShell>
@@ -184,17 +182,13 @@ function MainApp() {
         onOpenChange={setQuickActionsOpen}
         onAddFund={() => openAddFund()}
         onAddExpense={openAddExpense}
-        onQuickExpense={() => setQuickExpenseOpen(true)}
         onAddMember={openAddMember}
-      />
-      <QuickExpenseModal
-        open={quickExpenseOpen}
-        onOpenChange={setQuickExpenseOpen}
       />
       <TripSwitcherModal
         open={tripSwitcherOpen}
         onOpenChange={setTripSwitcherOpen}
         onCreateTrip={openCreateTrip}
+        onManageTrips={() => setActiveTab('trips')}
       />
       <TripFormModal
         open={tripFormOpen}

@@ -1,19 +1,50 @@
 import type { PaymentMethod } from '@/types';
 
-export const DEFAULT_CATEGORIES: { name: string; color: string }[] = [
-  { name: 'Vehicle Rental', color: '#134E3D' },
-  { name: 'Petrol / Diesel', color: '#1F6F58' },
-  { name: 'Food', color: '#2D8A6B' },
-  { name: 'Accommodation', color: '#3E9E7D' },
-  { name: 'Tea and Snacks', color: '#58B494' },
-  { name: 'Toll Charges', color: '#78C7AB' },
-  { name: 'Parking', color: '#4B6B61' },
-  { name: 'Entry Tickets', color: '#245948' },
-  { name: 'Shopping', color: '#6E8F84' },
-  { name: 'Activities', color: '#1B7A62' },
-  { name: 'Emergency', color: '#DC2626' },
-  { name: 'Others', color: '#8A9A93' },
+export interface CategoryMeta {
+  name: string;
+  color: string;
+  iconKey:
+    | 'car'
+    | 'fuel'
+    | 'utensils'
+    | 'bed'
+    | 'coffee'
+    | 'route'
+    | 'parking'
+    | 'ticket'
+    | 'shopping'
+    | 'compass'
+    | 'shield'
+    | 'more';
+}
+
+// Distinct, color-blind-friendly palette across categories
+export const DEFAULT_CATEGORIES: CategoryMeta[] = [
+  { name: 'Vehicle Rental', color: '#134E3D', iconKey: 'car' },
+  { name: 'Petrol / Diesel', color: '#D97706', iconKey: 'fuel' },
+  { name: 'Food', color: '#2563EB', iconKey: 'utensils' },
+  { name: 'Accommodation', color: '#7C3AED', iconKey: 'bed' },
+  { name: 'Tea and Snacks', color: '#0891B2', iconKey: 'coffee' },
+  { name: 'Toll Charges', color: '#EA580C', iconKey: 'route' },
+  { name: 'Parking', color: '#4F46E5', iconKey: 'parking' },
+  { name: 'Entry Tickets', color: '#DB2777', iconKey: 'ticket' },
+  { name: 'Shopping', color: '#65A30D', iconKey: 'shopping' },
+  { name: 'Activities', color: '#0D9488', iconKey: 'compass' },
+  { name: 'Emergency', color: '#DC2626', iconKey: 'shield' },
+  { name: 'Others', color: '#64748B', iconKey: 'more' },
 ];
+
+export function getCategoryMeta(categoryName: string, fallbackColor?: string): CategoryMeta {
+  const found = DEFAULT_CATEGORIES.find(
+    (c) => c.name.toLowerCase() === categoryName.toLowerCase()
+  );
+  if (found) return found;
+  return {
+    name: categoryName,
+    color: fallbackColor || '#64748B',
+    iconKey: 'more',
+  };
+}
 
 export const PAYMENT_METHODS: PaymentMethod[] = [
   'UPI',

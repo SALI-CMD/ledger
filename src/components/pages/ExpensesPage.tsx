@@ -3,18 +3,23 @@ import {
   Copy,
   Edit3,
   Image as ImageIcon,
+  Paperclip,
+  PieChart,
   Plus,
   Receipt,
   Search,
   Trash2,
 } from 'lucide-react';
+import { BudgetsPage } from '@/components/pages/BudgetsPage';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { CategoryIcon } from '@/components/ui/category-icon';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
+import { getCategoryMeta } from '@/lib/constants';
 import { formatCurrency } from '@/lib/currency';
 import { formatDateTime, formatShortDate } from '@/lib/utils';
 import type { Expense } from '@/types';
@@ -37,7 +42,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'pooled_fund' | 'personal'>('all');
-  const [showGallery, setShowGallery] = useState(false);
+  const [viewMode, setViewMode] = useState<'list' | 'receipts' | 'budgets'>('list');
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Expense | null>(null);
 
@@ -95,15 +100,45 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setShowGallery((v) => !v)}
-          >
-            <ImageIcon className="h-4 w-4" />
-            {showGallery ? 'List View' : `Receipts (${receiptItems.length})`}
-          </Button>
-          {!isReadOnly && (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-[var(--muted)] p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  : 'text-[var(--muted-foreground)]'
+              }`}
+            >
+              Transactions
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('receipts')}
+              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+                viewMode === 'receipts'
+                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  : 'text-[var(--muted-foreground)]'
+              }`}
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Receipts ({receiptItems.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('budgets')}
+              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+                viewMode === 'budgets'
+                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  : 'text-[var(--muted-foreground)]'
+              }`}
+            >
+              <PieChart className="h-3.5 w-3.5" />
+              Budgets
+            </button>
+          </div>
+          {!isReadOnly && viewMode !== 'budgets' && (
             <Button onClick={onAddExpense}>
               <Plus className="h-4 w-4" />
               Add Expense
@@ -112,42 +147,46 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-        <div className="relative">
-          <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
-          <Input
-            placeholder="Search expenses, notes..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-10"
-          />
+      {/* Filters (Transactions & Receipts) */}
+      {viewMode !== 'budgets' && (
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="relative">
+            <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
+            <Input
+              placeholder="Search expenses, notes..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-10"
+            />
+          </div>
+          <Select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+          >
+            <option value="all">All Categories</option>
+            {tripCategories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={sourceFilter}
+            onChange={(e) =>
+              setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
+            }
+          >
+            <option value="all">All Payment Sources</option>
+            <option value="pooled_fund">Paid from Trip Fund</option>
+            <option value="personal">Paid Personally (Reimbursable)</option>
+          </Select>
         </div>
-        <Select
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-        >
-          <option value="all">All Categories</option>
-          {tripCategories.map((cat) => (
-            <option key={cat.id} value={cat.id}>
-              {cat.name}
-            </option>
-          ))}
-        </Select>
-        <Select
-          value={sourceFilter}
-          onChange={(e) =>
-            setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
-          }
-        >
-          <option value="all">All Payment Sources</option>
-          <option value="pooled_fund">Paid from Trip Fund</option>
-          <option value="personal">Paid Personally (Reimbursable)</option>
-        </Select>
-      </div>
+      )}
 
-      {/* Receipt Gallery Mode */}
-      {showGallery ? (
+      {/* Budgets Tab */}
+      {viewMode === 'budgets' ? (
+        <BudgetsPage embedded />
+      ) : viewMode === 'receipts' ? (
         receiptItems.length === 0 ? (
           <Card>
             <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
@@ -213,32 +252,47 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                 </div>
 
                 <div className="space-y-2.5">
-                  {items.map((exp) => (
+                  {items.map((exp) => {
+                    const catColor = getCategoryMeta(exp.categoryName).color;
+                    const payer = exp.paidByMemberId
+                      ? memberMap.get(exp.paidByMemberId)?.split(' ')[0] ?? 'Member'
+                      : 'Pool';
+                    return (
                     <Card key={exp.id}>
                       <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="font-display text-base font-bold truncate">
-                              {exp.title}
-                            </h3>
-                            <Badge variant="default">{exp.categoryName}</Badge>
-                            {exp.paymentSource === 'personal' ? (
-                              <Badge variant="warning">
-                                Personal · {memberMap.get(exp.paidByMemberId ?? '') ?? 'Member'}
-                              </Badge>
-                            ) : (
-                              <Badge variant="neutral">Trip Fund</Badge>
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white mt-0.5"
+                            style={{ backgroundColor: catColor }}
+                          >
+                            <CategoryIcon categoryName={exp.categoryName} className="h-4 w-4" />
+                          </div>
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="font-display text-base font-bold truncate">
+                                {exp.title}
+                              </h3>
+                              <Badge variant="default">{exp.categoryName}</Badge>
+                              {exp.paymentSource === 'personal' ? (
+                                <Badge variant="warning">
+                                  Paid by {payer} (Personal)
+                                </Badge>
+                              ) : (
+                                <Badge variant="neutral">
+                                  {exp.paidByMemberId ? `Paid by ${payer} · Pool` : 'Trip Pool'}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-xs text-[var(--muted-foreground)]">
+                              {formatDateTime(exp.dateTime)} · {exp.paymentMethod} · Split:{' '}
+                              {exp.splitType.replace('_', ' ')} ({exp.splits.length} members)
+                            </p>
+                            {exp.notes && (
+                              <p className="text-xs text-[var(--muted-foreground)]">
+                                {exp.notes}
+                              </p>
                             )}
                           </div>
-                          <p className="text-xs text-[var(--muted-foreground)]">
-                            {formatDateTime(exp.dateTime)} · {exp.paymentMethod} · Split:{' '}
-                            {exp.splitType.replace('_', ' ')} ({exp.splits.length} members)
-                          </p>
-                          {exp.notes && (
-                            <p className="text-xs text-[var(--muted-foreground)]">
-                              {exp.notes}
-                            </p>
-                          )}
                         </div>
 
                         <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
@@ -252,8 +306,9 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                                 onClick={() =>
                                   setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
                                 }
-                                className="text-[11px] font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
                               >
+                                <Paperclip className="h-3 w-3" />
                                 View Receipt
                               </button>
                             )}
@@ -266,6 +321,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                                 variant="ghost"
                                 onClick={() => onEditExpense(exp)}
                                 title="Edit expense"
+                                className="min-h-[40px] min-w-[40px]"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
                               </Button>
@@ -274,13 +330,14 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                                 variant="ghost"
                                 onClick={() => duplicateExpense(exp.id)}
                                 title="Duplicate expense"
+                                className="min-h-[40px] min-w-[40px]"
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </Button>
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                className="text-red-600"
+                                className="text-red-600 min-h-[40px] min-w-[40px]"
                                 onClick={() => setConfirmDelete(exp)}
                                 title="Delete expense"
                               >
@@ -291,7 +348,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                         </div>
                       </CardContent>
                     </Card>
-                  ))}
+                  );})}
                 </div>
               </div>
             );

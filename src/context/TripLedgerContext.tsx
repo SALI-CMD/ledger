@@ -4,14 +4,23 @@ import { calculateTripFinancials, buildEqualSplits } from '@/lib/calculations';
 import { createDemoDataset } from '@/lib/demoData';
 import {
   clearAllOfflineData,
+  createEmptyUserData,
+  DEMO_TRIP_ID,
+  DEMO_USER_ID,
   enqueueSyncItem,
   getPendingSyncItems,
-  loadAppState,
+  loadLocalSessionUser,
+  loadUserScopedData,
+  purgeLegacyGlobalState,
   removeSyncItem,
-  saveAppState,
-  type AppDataState,
+  sanitizeUserScopedData,
+  saveLocalSessionUser,
+  saveUserScopedData,
+  type OfflineSyncItem,
+  type UserScopedData,
 } from '@/lib/offlineDb';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import { fetchUserDataFromSupabase } from '@/lib/supabaseSync';
 import { generateId, sha256Hex } from '@/lib/utils';
 import type {
   ActivityLog,
@@ -27,12 +36,6 @@ import type {
   UserProfile,
 } from '@/types';
 
-export interface UndoItem {
-  id: string;
-  label: string;
-  restore: () => void;
-}
-
 export interface ToastMessage {
   id: string;
   title: string;
@@ -40,6 +43,8 @@ export interface ToastMessage {
   variant?: 'default' | 'success' | 'error';
   undoAction?: () => void;
 }
+
+export type SessionKind = 'signed_out' | 'authenticated' | 'demo';
 
 interface TripLedgerContextValue {
   isReady: boolean;
@@ -49,18 +54,22 @@ interface TripLedgerContextValue {
   theme: 'light' | 'dark';
   toggleTheme: () => void;
 
-  // Auth
+  // Auth & Sandbox
   user: UserProfile | null;
+  sessionKind: SessionKind;
+  isDemoMode: boolean;
   authMode: 'supabase' | 'local';
   signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithEmail: (email: string, password: string, fullName: string) => Promise<{ error?: string }>;
   signInWithGoogle: () => Promise<{ error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ error?: string }>;
+  launchDemo: () => void;
+  exitDemo: () => void;
   continueAsDemoOrganizer: () => void;
   updateProfile: (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => Promise<void>;
   signOut: () => Promise<void>;
 
-  // Data
+  // Data (strictly scoped to current user or demo sandbox)
   trips: Trip[];
   activeTrip: Trip | null;
   setActiveTripId: (id: string) => void;
@@ -145,31 +154,38 @@ interface TripLedgerContextValue {
 
 const TripLedgerContext = createContext<TripLedgerContextValue | null>(null);
 
-const LOCAL_ORGANIZER: UserProfile = {
-  id: 'local-organizer-1',
-  email: 'organizer@tripleledger.app',
-  fullName: 'Arjun Nair',
+const DEMO_USER_PROFILE: UserProfile = {
+  id: DEMO_USER_ID,
+  email: 'demo@tripleledger.app',
+  fullName: 'Demo Organizer',
   defaultCurrency: 'INR',
-  createdAt: new Date().toISOString(),
+  createdAt: '2026-12-01T00:00:00Z',
 };
 
-const emptyState: AppDataState = {
-  user: null,
-  trips: [],
-  categories: [],
-  members: [],
-  contributions: [],
-  expenses: [],
-  settlements: [],
-  sharedReports: [],
-  activityLogs: [],
-  activeTripId: null,
-  demoDismissed: false,
-  lastUpdatedAt: new Date().toISOString(),
-};
+function mapSupabaseUser(u: {
+  id: string;
+  email?: string;
+  user_metadata?: Record<string, unknown>;
+  created_at: string;
+}): UserProfile {
+  return {
+    id: u.id,
+    email: u.email ?? '',
+    fullName:
+      (u.user_metadata?.full_name as string) ||
+      (u.user_metadata?.name as string) ||
+      u.email?.split('@')[0] ||
+      'Organizer',
+    avatarUrl: u.user_metadata?.avatar_url as string | undefined,
+    defaultCurrency: 'INR',
+    createdAt: u.created_at,
+  };
+}
 
 export function TripLedgerProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AppDataState>(emptyState);
+  const [sessionKind, setSessionKind] = useState<SessionKind>('signed_out');
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [data, setData] = useState<UserScopedData>(createEmptyUserData);
   const [isReady, setIsReady] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -216,73 +232,121 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
-  // Initial load from IndexedDB + optional Supabase session
+  /**
+   * Hydrates strictly the given real user's data after clearing any stale/demo state.
+   */
+  const hydrateAuthenticatedUser = useCallback(async (profile: UserProfile) => {
+    if (!profile.id || profile.id === DEMO_USER_ID) return;
+
+    // 1. Immediately clear any previous user's or demo's in-memory data
+    setSessionKind('authenticated');
+    setUser(profile);
+    setData(createEmptyUserData());
+
+    // 2. Load this user's own namespaced offline state
+    const localData = await loadUserScopedData(profile.id);
+    setData(localData);
+
+    const queue = await getPendingSyncItems(profile.id);
+    setPendingSyncCount(queue.length);
+
+    // 3. If Supabase is configured, fetch authoritative trips owned by this user
+    if (isSupabaseConfigured && supabase) {
+      const remoteData = await fetchUserDataFromSupabase(profile.id);
+      if (remoteData) {
+        const mergedActive =
+          localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
+            ? localData.activeTripId
+            : remoteData.activeTripId;
+        setData({
+          ...remoteData,
+          activeTripId: mergedActive,
+        });
+      }
+    }
+  }, []);
+
+  const clearSignedOutState = useCallback(() => {
+    setSessionKind('signed_out');
+    setUser(null);
+    setData(createEmptyUserData());
+    setPendingSyncCount(0);
+    saveLocalSessionUser(null);
+  }, []);
+
+  // Initial load: purge legacy unscoped storage, then restore active user session (never auto-seed demo!)
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const saved = await loadAppState();
-      const queue = await getPendingSyncItems();
+      await purgeLegacyGlobalState();
       if (!mounted) return;
-      setPendingSyncCount(queue.length);
-
-      if (saved) {
-        setState(saved);
-      } else {
-        // First launch: pre-seed Wayanad demo data for an instant frictionless preview once signed in
-        setState(emptyState);
-      }
 
       if (isSupabaseConfigured && supabase) {
-        const { data } = await supabase.auth.getSession();
-        if (data.session?.user && mounted) {
-          const u = data.session.user;
-          setState((prev) => ({
-            ...prev,
-            user: {
-              id: u.id,
-              email: u.email ?? '',
-              fullName:
-                (u.user_metadata?.full_name as string) ||
-                (u.user_metadata?.name as string) ||
-                u.email?.split('@')[0] ||
-                'Trip Organizer',
-              avatarUrl: u.user_metadata?.avatar_url as string | undefined,
-              defaultCurrency: prev.user?.defaultCurrency ?? 'INR',
-              createdAt: u.created_at,
-            },
-          }));
+        const { data: sessionRes } = await supabase.auth.getSession();
+        if (sessionRes.session?.user && mounted) {
+          await hydrateAuthenticatedUser(mapSupabaseUser(sessionRes.session.user));
+        } else if (mounted) {
+          clearSignedOutState();
+        }
+      } else {
+        const localUser = loadLocalSessionUser();
+        if (localUser && mounted) {
+          await hydrateAuthenticatedUser(localUser);
+        } else if (mounted) {
+          clearSignedOutState();
         }
       }
       if (mounted) setIsReady(true);
     })();
 
+    let unsubscribe: (() => void) | undefined;
+    if (isSupabaseConfigured && supabase) {
+      const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+        if (!mounted) return;
+        if (event === 'SIGNED_OUT' || !session?.user) {
+          clearSignedOutState();
+          return;
+        }
+        if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+          void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
+        }
+      });
+      unsubscribe = () => listener.subscription.unsubscribe();
+    }
+
     return () => {
       mounted = false;
+      unsubscribe?.();
     };
-  }, []);
+  }, [clearSignedOutState, hydrateAuthenticatedUser]);
 
-  // Persist every state change automatically to IndexedDB
+  // Persist ONLY authenticated real users' data into their own user-namespaced storage
   useEffect(() => {
     if (!isReady) return;
-    void saveAppState({ ...state, lastUpdatedAt: new Date().toISOString() });
-  }, [state, isReady]);
+    if (sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) return;
+    void saveUserScopedData(user.id, {
+      ...data,
+      lastUpdatedAt: new Date().toISOString(),
+    });
+  }, [data, isReady, sessionKind, user]);
 
   const syncNow = useCallback(async () => {
-    if (!navigator.onLine) return;
-    const queue = await getPendingSyncItems();
+    if (!navigator.onLine || sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) {
+      return;
+    }
+    const queue = await getPendingSyncItems(user.id);
     if (queue.length === 0) return;
 
     setIsSyncing(true);
     try {
       for (const item of queue) {
-        if (isSupabaseConfigured && supabase && state.user) {
-          // Best-effort sync to Supabase when configured
+        if (isSupabaseConfigured && supabase) {
           try {
             if (item.entityType === 'trip' && item.operation === 'upsert') {
               const t = item.payload as Trip;
               await supabase.from('trips').upsert({
                 id: t.id,
-                organizer_id: state.user.id,
+                organizer_id: user.id,
                 name: t.name,
                 destination: t.destination,
                 start_date: t.startDate,
@@ -296,18 +360,57 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 archived: t.archived,
                 read_only: t.readOnly,
               });
+            } else if (item.entityType === 'member' && item.operation === 'upsert') {
+              const m = item.payload as Member;
+              await supabase.from('members').upsert({
+                id: m.id,
+                trip_id: m.tripId,
+                full_name: m.fullName,
+                phone: m.phone ?? null,
+                expected_contribution_minor: m.expectedContributionMinor,
+                notes: m.notes ?? null,
+              });
+            } else if (item.entityType === 'contribution' && item.operation === 'upsert') {
+              const c = item.payload as Contribution;
+              await supabase.from('contributions').upsert({
+                id: c.id,
+                trip_id: c.tripId,
+                member_id: c.memberId,
+                amount_minor: c.amountMinor,
+                payment_date: c.paymentDate,
+                payment_method: c.paymentMethod,
+                transaction_ref: c.transactionRef ?? null,
+                notes: c.notes ?? null,
+                screenshot_url: c.screenshotUrl ?? null,
+              });
+            } else if (item.entityType === 'expense' && item.operation === 'upsert') {
+              const e = item.payload as Expense;
+              await supabase.from('expenses').upsert({
+                id: e.id,
+                trip_id: e.tripId,
+                title: e.title,
+                amount_minor: e.amountMinor,
+                category_id: e.categoryId,
+                category_name: e.categoryName,
+                date_time: e.dateTime,
+                payment_method: e.paymentMethod,
+                payment_source: e.paymentSource,
+                paid_by_member_id: e.paidByMemberId ?? null,
+                notes: e.notes ?? null,
+                receipt_url: e.receiptUrl ?? null,
+                split_type: e.splitType,
+              });
             }
           } catch {
-            // Keep item queued if remote write fails
             continue;
           }
         }
         await removeSyncItem(item.id);
       }
 
-      const remaining = await getPendingSyncItems();
+      const remaining = await getPendingSyncItems(user.id);
       setPendingSyncCount(remaining.length);
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         contributions: prev.contributions.map((c) => ({ ...c, syncStatus: 'synced' })),
         expenses: prev.expenses.map((e) => ({ ...e, syncStatus: 'synced' })),
@@ -320,7 +423,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     } finally {
       setIsSyncing(false);
     }
-  }, [pushToast, state.user]);
+  }, [pushToast, sessionKind, user]);
 
   // Listen for browser online / offline events
   useEffect(() => {
@@ -341,23 +444,25 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const queueMutation = useCallback(
     async (
-      entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'category' | 'settlement' | 'share',
+      entityType: OfflineSyncItem['entityType'],
       operation: 'upsert' | 'delete',
       payload: unknown
     ) => {
+      if (sessionKind !== 'authenticated' || !user || user.id === DEMO_USER_ID) return;
       if (!navigator.onLine || (isSupabaseConfigured && supabase)) {
         await enqueueSyncItem({
           id: generateId('sync'),
+          userId: user.id,
           entityType,
           operation,
           payload,
           createdAt: new Date().toISOString(),
         });
-        const queue = await getPendingSyncItems();
+        const queue = await getPendingSyncItems(user.id);
         setPendingSyncCount(queue.length);
       }
     },
-    []
+    [sessionKind, user]
   );
 
   const appendLog = useCallback(
@@ -369,140 +474,123 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     ): ActivityLog => ({
       id: generateId('act'),
       tripId,
-      actorName: state.user?.fullName ?? 'Organizer',
+      actorName: user?.fullName ?? 'Organizer',
       action,
       entityType,
       summary,
       createdAt: new Date().toISOString(),
     }),
-    [state.user?.fullName]
+    [user?.fullName]
   );
 
-  // Auth methods
-  const continueAsDemoOrganizer = useCallback(() => {
-    setState((prev) => {
-      if (prev.trips.length === 0 && !prev.demoDismissed) {
-        const demo = createDemoDataset(LOCAL_ORGANIZER.id);
-        return {
-          ...prev,
-          user: LOCAL_ORGANIZER,
-          trips: [demo.trip],
-          categories: demo.categories,
-          members: demo.members,
-          contributions: demo.contributions,
-          expenses: demo.expenses,
-          settlements: demo.settlements,
-          sharedReports: demo.sharedReports,
-          activityLogs: demo.activityLogs,
-          activeTripId: demo.trip.id,
-        };
-      }
-      return {
-        ...prev,
-        user: prev.user ?? LOCAL_ORGANIZER,
-        activeTripId: prev.activeTripId ?? prev.trips[0]?.id ?? null,
-      };
+  // Explicit isolated Demo Sandbox (ONLY launched when user clicks "Launch Instant Demo")
+  const launchDemo = useCallback(() => {
+    const demo = createDemoDataset(DEMO_USER_ID);
+    setSessionKind('demo');
+    setUser(DEMO_USER_PROFILE);
+    setPendingSyncCount(0);
+    setData({
+      trips: [demo.trip],
+      categories: demo.categories,
+      members: demo.members,
+      contributions: demo.contributions,
+      expenses: demo.expenses,
+      settlements: demo.settlements,
+      sharedReports: demo.sharedReports,
+      activityLogs: demo.activityLogs,
+      activeTripId: demo.trip.id,
+      lastUpdatedAt: new Date().toISOString(),
     });
   }, []);
 
+  const exitDemo = useCallback(() => {
+    if (sessionKind === 'demo') {
+      clearSignedOutState();
+      return;
+    }
+    // Safety guard if demo trip ever existed in memory
+    setData((prev) => sanitizeUserScopedData(prev, user?.id ?? ''));
+  }, [clearSignedOutState, sessionKind, user?.id]);
+
   const signInWithEmail = useCallback(
     async (email: string, password: string): Promise<{ error?: string }> => {
-      if (!email.trim() || !password) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail || !password) {
         return { error: 'Please enter both email and password.' };
       }
+
       if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+        const { data: authRes, error } = await supabase.auth.signInWithPassword({
+          email: normalizedEmail,
+          password,
+        });
         if (error) return { error: error.message };
-        if (data.user) {
-          const profile: UserProfile = {
-            id: data.user.id,
-            email: data.user.email ?? email,
-            fullName:
-              (data.user.user_metadata?.full_name as string) ||
-              email.split('@')[0],
-            defaultCurrency: 'INR',
-            createdAt: data.user.created_at,
-          };
-          setState((prev) => ({ ...prev, user: profile }));
+        if (authRes.user) {
+          await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
         }
         return {};
       }
 
-      // Local fallback authentication for testing without Supabase env vars
+      // Local isolated account (per-email userId, NEVER seeds demo data)
+      const hash = await sha256Hex(normalizedEmail);
       const profile: UserProfile = {
-        ...LOCAL_ORGANIZER,
-        email: email.trim(),
-        fullName: email.split('@')[0].replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        id: `local-${hash.slice(0, 16)}`,
+        email: normalizedEmail,
+        fullName: normalizedEmail
+          .split('@')[0]
+          .replace(/[._]/g, ' ')
+          .replace(/\b\w/g, (c) => c.toUpperCase()),
+        defaultCurrency: 'INR',
+        createdAt: new Date().toISOString(),
       };
-      setState((prev) => {
-        if (prev.trips.length === 0 && !prev.demoDismissed) {
-          const demo = createDemoDataset(profile.id);
-          return {
-            ...prev,
-            user: profile,
-            trips: [demo.trip],
-            categories: demo.categories,
-            members: demo.members,
-            contributions: demo.contributions,
-            expenses: demo.expenses,
-            settlements: demo.settlements,
-            sharedReports: demo.sharedReports,
-            activityLogs: demo.activityLogs,
-            activeTripId: demo.trip.id,
-          };
-        }
-        return { ...prev, user: profile };
-      });
+      saveLocalSessionUser(profile);
+      await hydrateAuthenticatedUser(profile);
       return {};
     },
-    []
+    [hydrateAuthenticatedUser]
   );
 
   const signUpWithEmail = useCallback(
     async (email: string, password: string, fullName: string): Promise<{ error?: string }> => {
-      if (!email.trim() || password.length < 6 || !fullName.trim()) {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail || password.length < 6 || !fullName.trim()) {
         return { error: 'Enter your name, valid email, and a password of at least 6 characters.' };
       }
       if (isSupabaseConfigured && supabase) {
-        const { data, error } = await supabase.auth.signUp({
-          email,
+        const { data: authRes, error } = await supabase.auth.signUp({
+          email: normalizedEmail,
           password,
           options: { data: { full_name: fullName.trim() } },
         });
         if (error) return { error: error.message };
-        if (data.user) {
-          setState((prev) => ({
-            ...prev,
-            user: {
-              id: data.user!.id,
-              email: data.user!.email ?? email,
-              fullName: fullName.trim(),
-              defaultCurrency: 'INR',
-              createdAt: data.user!.created_at,
-            },
-          }));
+        if (authRes.user) {
+          await hydrateAuthenticatedUser({
+            ...mapSupabaseUser(authRes.user),
+            fullName: fullName.trim(),
+          });
         }
         return {};
       }
 
+      const hash = await sha256Hex(normalizedEmail);
       const profile: UserProfile = {
-        id: generateId('user'),
-        email: email.trim(),
+        id: `local-${hash.slice(0, 16)}`,
+        email: normalizedEmail,
         fullName: fullName.trim(),
         defaultCurrency: 'INR',
         createdAt: new Date().toISOString(),
       };
-      setState((prev) => ({
-        ...prev,
-        user: profile,
-      }));
+      saveLocalSessionUser(profile);
+      await hydrateAuthenticatedUser(profile);
       return {};
     },
-    []
+    [hydrateAuthenticatedUser]
   );
 
   const signInWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
     if (isSupabaseConfigured && supabase) {
+      // Clear any active demo state before redirecting to Google OAuth
+      clearSignedOutState();
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: { redirectTo: window.location.origin },
@@ -510,13 +598,13 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       if (error) return { error: error.message };
       return {};
     }
-    continueAsDemoOrganizer();
-    pushToast({
-      title: 'Signed in as Demo Organizer',
-      description: 'Connect Supabase credentials in .env to enable live Google OAuth.',
-    });
-    return {};
-  }, [continueAsDemoOrganizer, pushToast]);
+
+    // NEVER silently fall back to demo user on Google sign-in!
+    return {
+      error:
+        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Use Email sign-in or tap "Launch Instant Demo" to explore sample data.',
+    };
+  }, [clearSignedOutState]);
 
   const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
     if (!email.trim()) return { error: 'Enter your email address first.' };
@@ -532,76 +620,85 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const updateProfile = useCallback(
     async (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => {
-      setState((prev) => {
-        if (!prev.user) return prev;
-        return {
-          ...prev,
-          user: { ...prev.user, ...updates },
-        };
-      });
-      if (isSupabaseConfigured && supabase && state.user) {
+      if (!user) return;
+      const updated = { ...user, ...updates };
+      setUser(updated);
+      if (!isSupabaseConfigured && sessionKind === 'authenticated') {
+        saveLocalSessionUser(updated);
+      }
+      if (isSupabaseConfigured && supabase && sessionKind === 'authenticated') {
         await supabase
           .from('users')
           .update({
-            full_name: updates.fullName ?? state.user.fullName,
-            default_currency: updates.defaultCurrency ?? state.user.defaultCurrency,
+            full_name: updated.fullName,
+            default_currency: updated.defaultCurrency,
           })
-          .eq('id', state.user.id);
+          .eq('id', user.id);
       }
       pushToast({ title: 'Profile updated', variant: 'success' });
     },
-    [pushToast, state.user]
+    [pushToast, sessionKind, user]
   );
 
   const signOut = useCallback(async () => {
-    if (isSupabaseConfigured && supabase) {
+    if (sessionKind === 'authenticated' && isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
     }
-    setState((prev) => ({ ...prev, user: null }));
-  }, []);
+    clearSignedOutState();
+  }, [clearSignedOutState, sessionKind]);
 
-  // Derived active trip & slices
-  const activeTrip = useMemo(() => {
-    if (!state.trips.length) return null;
-    return (
-      state.trips.find((t) => t.id === state.activeTripId) ??
-      state.trips.find((t) => !t.archived) ??
-      state.trips[0]
+  // Strict per-user filtering on derived trips & activeTrip
+  const userTrips = useMemo(() => {
+    if (!user) return [];
+    if (sessionKind === 'demo') {
+      return data.trips.filter((t) => t.organizerId === DEMO_USER_ID);
+    }
+    return data.trips.filter(
+      (t) => t.organizerId === user.id && t.id !== DEMO_TRIP_ID
     );
-  }, [state.trips, state.activeTripId]);
+  }, [data.trips, sessionKind, user]);
+
+  const activeTrip = useMemo(() => {
+    if (!userTrips.length) return null;
+    return (
+      userTrips.find((t) => t.id === data.activeTripId) ??
+      userTrips.find((t) => !t.archived) ??
+      userTrips[0]
+    );
+  }, [userTrips, data.activeTripId]);
 
   const activeTripId = activeTrip?.id ?? null;
 
   const tripCategories = useMemo(
-    () => state.categories.filter((c) => c.tripId === activeTripId),
-    [state.categories, activeTripId]
+    () => data.categories.filter((c) => c.tripId === activeTripId),
+    [data.categories, activeTripId]
   );
   const tripMembers = useMemo(
-    () => state.members.filter((m) => m.tripId === activeTripId),
-    [state.members, activeTripId]
+    () => data.members.filter((m) => m.tripId === activeTripId),
+    [data.members, activeTripId]
   );
   const tripContributions = useMemo(
-    () => state.contributions.filter((c) => c.tripId === activeTripId),
-    [state.contributions, activeTripId]
+    () => data.contributions.filter((c) => c.tripId === activeTripId),
+    [data.contributions, activeTripId]
   );
   const tripExpenses = useMemo(
-    () => state.expenses.filter((e) => e.tripId === activeTripId),
-    [state.expenses, activeTripId]
+    () => data.expenses.filter((e) => e.tripId === activeTripId),
+    [data.expenses, activeTripId]
   );
   const tripSettlements = useMemo(
-    () => state.settlements.filter((s) => s.tripId === activeTripId),
-    [state.settlements, activeTripId]
+    () => data.settlements.filter((s) => s.tripId === activeTripId),
+    [data.settlements, activeTripId]
   );
   const tripSharedReports = useMemo(
-    () => state.sharedReports.filter((r) => r.tripId === activeTripId),
-    [state.sharedReports, activeTripId]
+    () => data.sharedReports.filter((r) => r.tripId === activeTripId),
+    [data.sharedReports, activeTripId]
   );
   const tripActivityLogs = useMemo(
     () =>
-      state.activityLogs
+      data.activityLogs
         .filter((l) => l.tripId === activeTripId)
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [state.activityLogs, activeTripId]
+    [data.activityLogs, activeTripId]
   );
 
   const activeSummary = useMemo(() => {
@@ -616,19 +713,24 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     });
   }, [activeTrip, tripMembers, tripContributions, tripExpenses, tripCategories, tripSettlements]);
 
-  const setActiveTripId = useCallback((id: string) => {
-    setState((prev) => ({ ...prev, activeTripId: id }));
-  }, []);
+  const setActiveTripId = useCallback(
+    (id: string) => {
+      if (!userTrips.some((t) => t.id === id)) return;
+      setData((prev) => ({ ...prev, activeTripId: id }));
+    },
+    [userTrips]
+  );
 
   // Trip CRUD
   const createTrip = useCallback(
     (input: Omit<Trip, 'id' | 'organizerId' | 'createdAt' | 'updatedAt' | 'archived' | 'readOnly'>): Trip => {
       const now = new Date().toISOString();
       const tripId = generateId('trip');
+      const ownerId = user?.id ?? DEMO_USER_ID;
       const newTrip: Trip = {
         ...input,
         id: tripId,
-        organizerId: state.user?.id ?? LOCAL_ORGANIZER.id,
+        organizerId: ownerId,
         archived: false,
         readOnly: input.status === 'completed',
         createdAt: now,
@@ -644,7 +746,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }));
       const log = appendLog(tripId, 'trip', 'created', `Created trip "${newTrip.name}"`);
 
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         trips: [newTrip, ...prev.trips],
         categories: [...prev.categories, ...defaultCats],
@@ -655,22 +757,17 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       pushToast({ title: 'Trip created', description: newTrip.name, variant: 'success' });
       return newTrip;
     },
-    [appendLog, pushToast, queueMutation, state.user?.id]
+    [appendLog, pushToast, queueMutation, user?.id]
   );
 
-  const updateTrip = useCallback(
-    (tripId: string, updates: Partial<Trip>) => {
-      setState((prev) => ({
-        ...prev,
-        trips: prev.trips.map((t) =>
-          t.id === tripId
-            ? { ...t, ...updates, updatedAt: new Date().toISOString() }
-            : t
-        ),
-      }));
-    },
-    []
-  );
+  const updateTrip = useCallback((tripId: string, updates: Partial<Trip>) => {
+    setData((prev) => ({
+      ...prev,
+      trips: prev.trips.map((t) =>
+        t.id === tripId ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t
+      ),
+    }));
+  }, []);
 
   const setTripStatus = useCallback(
     (tripId: string, status: TripStatus) => {
@@ -681,7 +778,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         'status_changed',
         status === 'completed' ? 'Marked trip as completed (read-only mode)' : `Reopened trip as ${status}`
       );
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         trips: prev.trips.map((t) =>
           t.id === tripId
@@ -701,13 +798,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const duplicateTrip = useCallback(
     (tripId: string): Trip | null => {
-      const src = state.trips.find((t) => t.id === tripId);
+      const src = userTrips.find((t) => t.id === tripId);
       if (!src) return null;
       const now = new Date().toISOString();
       const newTripId = generateId('trip');
       const copyTrip: Trip = {
         ...src,
         id: newTripId,
+        organizerId: user?.id ?? src.organizerId,
         name: `${src.name} (Copy)`,
         status: 'upcoming',
         archived: false,
@@ -715,19 +813,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: now,
         updatedAt: now,
       };
-      const catIdMap = new Map<string, string>();
-      const copyCats = state.categories
+      const copyCats = data.categories
         .filter((c) => c.tripId === tripId)
-        .map((c) => {
-          const cid = generateId('cat');
-          catIdMap.set(c.id, cid);
-          return { ...c, id: cid, tripId: newTripId };
-        });
-      const copyMembers = state.members
+        .map((c) => ({ ...c, id: generateId('cat'), tripId: newTripId }));
+      const copyMembers = data.members
         .filter((m) => m.tripId === tripId)
         .map((m) => ({ ...m, id: generateId('mem'), tripId: newTripId, createdAt: now }));
 
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         trips: [copyTrip, ...prev.trips],
         categories: [...prev.categories, ...copyCats],
@@ -737,12 +830,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       pushToast({ title: 'Trip duplicated', description: copyTrip.name, variant: 'success' });
       return copyTrip;
     },
-    [pushToast, state.categories, state.members, state.trips]
+    [data.categories, data.members, pushToast, user?.id, userTrips]
   );
 
   const deleteTrip = useCallback(
     (tripId: string) => {
-      setState((prev) => {
+      setData((prev) => {
         const remainingTrips = prev.trips.filter((t) => t.id !== tripId);
         const expIds = new Set(prev.expenses.filter((e) => e.tripId === tripId).map((e) => e.id));
         return {
@@ -775,14 +868,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         isCustom: true,
         color,
       };
-      setState((prev) => ({ ...prev, categories: [...prev.categories, cat] }));
+      setData((prev) => ({ ...prev, categories: [...prev.categories, cat] }));
       return cat;
     },
     []
   );
 
   const updateCategoryBudget = useCallback((categoryId: string, budgetMinor: number) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       categories: prev.categories.map((c) =>
         c.id === categoryId ? { ...c, budgetMinor: Math.max(0, budgetMinor) } : c
@@ -800,7 +893,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: new Date().toISOString(),
       };
       const log = appendLog(tripId, 'member', 'added', `Added member ${member.fullName}`);
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         members: [...prev.members, member],
         activityLogs: [log, ...prev.activityLogs],
@@ -816,7 +909,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       tripId: string,
       entries: { fullName: string; phone?: string; expectedContributionMinor?: number; notes?: string }[]
     ): Member[] => {
-      const trip = state.trips.find((t) => t.id === tripId);
+      const trip = userTrips.find((t) => t.id === tripId);
       const defaultExpected = trip?.expectedContributionMinor ?? 0;
       const now = new Date().toISOString();
       const newMembers: Member[] = entries
@@ -838,18 +931,18 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         'bulk_added',
         `Added ${newMembers.length} members`
       );
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         members: [...prev.members, ...newMembers],
         activityLogs: [log, ...prev.activityLogs],
       }));
       return newMembers;
     },
-    [appendLog, state.trips]
+    [appendLog, userTrips]
   );
 
   const updateMember = useCallback((memberId: string, updates: Partial<Member>) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       members: prev.members.map((m) => (m.id === memberId ? { ...m, ...updates } : m)),
     }));
@@ -857,11 +950,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const deleteMember = useCallback(
     (memberId: string) => {
-      const removedMember = state.members.find((m) => m.id === memberId);
+      const removedMember = data.members.find((m) => m.id === memberId);
       if (!removedMember) return;
-      const removedContributions = state.contributions.filter((c) => c.memberId === memberId);
+      const removedContributions = data.contributions.filter((c) => c.memberId === memberId);
 
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         members: prev.members.filter((m) => m.id !== memberId),
         contributions: prev.contributions.filter((c) => c.memberId !== memberId),
@@ -871,7 +964,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       pushToast({
         title: `Removed ${removedMember.fullName}`,
         undoAction: () => {
-          setState((prev) => ({
+          setData((prev) => ({
             ...prev,
             members: [...prev.members, removedMember],
             contributions: [...prev.contributions, ...removedContributions],
@@ -879,7 +972,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         },
       });
     },
-    [pushToast, state.contributions, state.members]
+    [data.contributions, data.members, pushToast]
   );
 
   // Contributions
@@ -900,33 +993,33 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...input,
         id: generateId('contrib'),
         createdAt: new Date().toISOString(),
-        syncStatus: navigator.onLine && !isSupabaseConfigured ? 'synced' : navigator.onLine ? 'synced' : 'pending',
+        syncStatus: navigator.onLine ? 'synced' : 'pending',
       };
-      const memberName = state.members.find((m) => m.id === input.memberId)?.fullName ?? 'Member';
+      const memberName = data.members.find((m) => m.id === input.memberId)?.fullName ?? 'Member';
       const log = appendLog(
         input.tripId,
         'contribution',
         'added',
-        `Recorded fund payment from ${memberName}`
+        `Recorded contribution from ${memberName}`
       );
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         contributions: [record, ...prev.contributions],
         activityLogs: [log, ...prev.activityLogs],
       }));
       void queueMutation('contribution', 'upsert', record);
       pushToast({
-        title: 'Fund collected',
+        title: 'Contribution recorded',
         description: `Payment from ${memberName} saved${!navigator.onLine ? ' (queued offline)' : ''}.`,
         variant: 'success',
       });
       return { ok: true };
     },
-    [appendLog, pushToast, queueMutation, state.members]
+    [appendLog, data.members, pushToast, queueMutation]
   );
 
   const updateContribution = useCallback((id: string, updates: Partial<Contribution>) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       contributions: prev.contributions.map((c) => (c.id === id ? { ...c, ...updates } : c)),
     }));
@@ -934,23 +1027,23 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const deleteContribution = useCallback(
     (id: string) => {
-      const removed = state.contributions.find((c) => c.id === id);
+      const removed = data.contributions.find((c) => c.id === id);
       if (!removed) return;
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         contributions: prev.contributions.filter((c) => c.id !== id),
       }));
       pushToast({
         title: 'Contribution deleted',
         undoAction: () => {
-          setState((prev) => ({
+          setData((prev) => ({
             ...prev,
             contributions: [removed, ...prev.contributions],
           }));
         },
       });
     },
-    [pushToast, state.contributions]
+    [data.contributions, pushToast]
   );
 
   // Expenses
@@ -975,7 +1068,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           : buildEqualSplits(
               expId,
               input.amountMinor,
-              state.members.filter((m) => m.tripId === input.tripId).map((m) => m.id)
+              data.members.filter((m) => m.tripId === input.tripId).map((m) => m.id)
             );
 
       const record: Expense = {
@@ -987,7 +1080,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         syncStatus: navigator.onLine ? 'synced' : 'pending',
       };
       const log = appendLog(input.tripId, 'expense', 'added', `Added expense "${record.title}"`);
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         expenses: [record, ...prev.expenses],
         activityLogs: [log, ...prev.activityLogs],
@@ -1000,11 +1093,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       });
       return { ok: true };
     },
-    [appendLog, pushToast, queueMutation, state.members]
+    [appendLog, data.members, pushToast, queueMutation]
   );
 
   const updateExpense = useCallback((id: string, updates: Partial<Expense>) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       expenses: prev.expenses.map((e) =>
         e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
@@ -1014,7 +1107,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const duplicateExpense = useCallback(
     (id: string) => {
-      const src = state.expenses.find((e) => e.id === id);
+      const src = data.expenses.find((e) => e.id === id);
       if (!src) return;
       const now = new Date().toISOString();
       const newId = generateId('exp');
@@ -1030,31 +1123,31 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: now,
         updatedAt: now,
       };
-      setState((prev) => ({ ...prev, expenses: [copy, ...prev.expenses] }));
+      setData((prev) => ({ ...prev, expenses: [copy, ...prev.expenses] }));
       pushToast({ title: 'Expense duplicated', variant: 'success' });
     },
-    [pushToast, state.expenses]
+    [data.expenses, pushToast]
   );
 
   const deleteExpense = useCallback(
     (id: string) => {
-      const removed = state.expenses.find((e) => e.id === id);
+      const removed = data.expenses.find((e) => e.id === id);
       if (!removed) return;
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         expenses: prev.expenses.filter((e) => e.id !== id),
       }));
       pushToast({
         title: `Deleted "${removed.title}"`,
         undoAction: () => {
-          setState((prev) => ({
+          setData((prev) => ({
             ...prev,
             expenses: [removed, ...prev.expenses],
           }));
         },
       });
     },
-    [pushToast, state.expenses]
+    [data.expenses, pushToast]
   );
 
   // Settlements
@@ -1065,25 +1158,25 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         id: generateId('stl'),
         createdAt: new Date().toISOString(),
       };
-      const memberName = state.members.find((m) => m.id === input.memberId)?.fullName ?? 'Member';
+      const memberName = data.members.find((m) => m.id === input.memberId)?.fullName ?? 'Member';
       const log = appendLog(
         input.tripId,
         'settlement',
         'recorded',
         `Marked ${input.kind.replace('_', ' ')} for ${memberName} as ${input.status}`
       );
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         settlements: [record, ...prev.settlements],
         activityLogs: [log, ...prev.activityLogs],
       }));
       pushToast({ title: 'Settlement updated', variant: 'success' });
     },
-    [appendLog, pushToast, state.members]
+    [appendLog, data.members, pushToast]
   );
 
   const toggleSettlementStatus = useCallback((settlementId: string) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       settlements: prev.settlements.map((s) =>
         s.id === settlementId
@@ -1098,7 +1191,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   const deleteSettlement = useCallback((settlementId: string) => {
-    setState((prev) => ({
+    setData((prev) => ({
       ...prev,
       settlements: prev.settlements.filter((s) => s.id !== settlementId),
     }));
@@ -1125,7 +1218,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: new Date().toISOString(),
       };
       const log = appendLog(tripId, 'share', 'created', 'Created read-only shared trip report link');
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         sharedReports: [share, ...prev.sharedReports],
         activityLogs: [log, ...prev.activityLogs],
@@ -1137,7 +1230,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const revokeShareLink = useCallback(
     (shareId: string) => {
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         sharedReports: prev.sharedReports.map((r) =>
           r.id === shareId ? { ...r, isRevoked: true } : r
@@ -1150,7 +1243,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const updateSharePrivacy = useCallback(
     (shareId: string, updates: { includePhoneNumbers?: boolean; includeScreenshots?: boolean }) => {
-      setState((prev) => ({
+      setData((prev) => ({
         ...prev,
         sharedReports: prev.sharedReports.map((r) =>
           r.id === shareId ? { ...r, ...updates } : r
@@ -1162,8 +1255,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const resolveSharedReport = useCallback(
     async (token: string, password?: string) => {
-      // First check local state (covers demo & local organizer sessions)
-      const localShare = state.sharedReports.find(
+      const localShare = data.sharedReports.find(
         (r) => r.shareToken === token && !r.isRevoked
       );
       if (localShare) {
@@ -1173,28 +1265,28 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             return { status: 'password_required' as const };
           }
         }
-        const trip = state.trips.find((t) => t.id === localShare.tripId);
+        const trip = data.trips.find((t) => t.id === localShare.tripId);
         if (!trip) return { status: 'not_found' as const };
-        const categories = state.categories.filter((c) => c.tripId === trip.id);
-        const members = state.members
+        const categories = data.categories.filter((c) => c.tripId === trip.id);
+        const members = data.members
           .filter((m) => m.tripId === trip.id)
           .map((m) => ({
             ...m,
             phone: localShare.includePhoneNumbers ? m.phone : undefined,
           }));
-        const contributions = state.contributions
+        const contributions = data.contributions
           .filter((c) => c.tripId === trip.id)
           .map((c) => ({
             ...c,
             screenshotUrl: localShare.includeScreenshots ? c.screenshotUrl : undefined,
           }));
-        const expenses = state.expenses
+        const expenses = data.expenses
           .filter((e) => e.tripId === trip.id)
           .map((e) => ({
             ...e,
             receiptUrl: localShare.includeScreenshots ? e.receiptUrl : undefined,
           }));
-        const settlements = state.settlements.filter((s) => s.tripId === trip.id);
+        const settlements = data.settlements.filter((s) => s.tripId === trip.id);
         const summary = calculateTripFinancials({
           trip,
           members,
@@ -1218,18 +1310,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         };
       }
 
-      // Remote Supabase RPC fallback
       if (isSupabaseConfigured && supabase) {
         const pwHash = password ? await sha256Hex(password) : null;
-        const { data, error } = await supabase.rpc('get_shared_trip_report', {
+        const { data: rpcData, error } = await supabase.rpc('get_shared_trip_report', {
           p_token: token,
           p_password_hash: pwHash,
         });
-        if (!error && data) {
-          if (data.error === 'password_required') return { status: 'password_required' as const };
-          if (data.error === 'not_found') return { status: 'not_found' as const };
-          // Map snake_case RPC payload to camelCase domain types
-          const t = data.trip;
+        if (!error && rpcData) {
+          if (rpcData.error === 'password_required') return { status: 'password_required' as const };
+          if (rpcData.error === 'not_found') return { status: 'not_found' as const };
+          const t = rpcData.trip;
           const trip: Trip = {
             id: t.id,
             organizerId: t.organizer_id,
@@ -1248,7 +1338,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             createdAt: t.created_at,
             updatedAt: t.updated_at,
           };
-          const categories: Category[] = (data.categories || []).map((c: Record<string, unknown>) => ({
+          const categories: Category[] = (rpcData.categories || []).map((c: Record<string, unknown>) => ({
             id: String(c.id),
             tripId: String(c.trip_id),
             name: String(c.name),
@@ -1256,7 +1346,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             isCustom: Boolean(c.is_custom),
             color: String(c.color),
           }));
-          const members: Member[] = (data.members || []).map((m: Record<string, unknown>) => ({
+          const members: Member[] = (rpcData.members || []).map((m: Record<string, unknown>) => ({
             id: String(m.id),
             tripId: String(m.trip_id),
             fullName: String(m.full_name),
@@ -1265,7 +1355,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             notes: m.notes ? String(m.notes) : undefined,
             createdAt: String(m.created_at),
           }));
-          const contributions: Contribution[] = (data.contributions || []).map((c: Record<string, unknown>) => ({
+          const contributions: Contribution[] = (rpcData.contributions || []).map((c: Record<string, unknown>) => ({
             id: String(c.id),
             tripId: String(c.trip_id),
             memberId: String(c.member_id),
@@ -1277,7 +1367,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             screenshotUrl: c.screenshot_url ? String(c.screenshot_url) : undefined,
             createdAt: String(c.created_at),
           }));
-          const expenses: Expense[] = (data.expenses || []).map((e: Record<string, unknown>) => ({
+          const expenses: Expense[] = (rpcData.expenses || []).map((e: Record<string, unknown>) => ({
             id: String(e.id),
             tripId: String(e.trip_id),
             title: String(e.title),
@@ -1303,7 +1393,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             createdAt: String(e.created_at),
             updatedAt: String(e.updated_at),
           }));
-          const settlements: SettlementRecord[] = (data.settlements || []).map((s: Record<string, unknown>) => ({
+          const settlements: SettlementRecord[] = (rpcData.settlements || []).map((s: Record<string, unknown>) => ({
             id: String(s.id),
             tripId: String(s.trip_id),
             memberId: String(s.member_id),
@@ -1336,9 +1426,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 tripId: trip.id,
                 shareToken: token,
                 isRevoked: false,
-                includePhoneNumbers: Boolean(data.share?.includePhoneNumbers),
-                includeScreenshots: Boolean(data.share?.includeScreenshots),
-                createdAt: String(data.share?.createdAt ?? trip.createdAt),
+                includePhoneNumbers: Boolean(rpcData.share?.includePhoneNumbers),
+                includeScreenshots: Boolean(rpcData.share?.includeScreenshots),
+                createdAt: String(rpcData.share?.createdAt ?? trip.createdAt),
               },
               summary,
             },
@@ -1348,76 +1438,44 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
       return { status: 'not_found' as const };
     },
-    [state]
+    [data]
   );
 
-  // Demo & Backup
-  const loadDemoData = useCallback(() => {
-    const demo = createDemoDataset(state.user?.id ?? LOCAL_ORGANIZER.id);
-    setState((prev) => ({
-      ...prev,
-      trips: [demo.trip, ...prev.trips.filter((t) => t.id !== demo.trip.id)],
-      categories: [...prev.categories.filter((c) => c.tripId !== demo.trip.id), ...demo.categories],
-      members: [...prev.members.filter((m) => m.tripId !== demo.trip.id), ...demo.members],
-      contributions: [...prev.contributions.filter((c) => c.tripId !== demo.trip.id), ...demo.contributions],
-      expenses: [...prev.expenses.filter((e) => e.tripId !== demo.trip.id), ...demo.expenses],
-      settlements: [...prev.settlements.filter((s) => s.tripId !== demo.trip.id), ...demo.settlements],
-      sharedReports: [...prev.sharedReports.filter((r) => r.tripId !== demo.trip.id), ...demo.sharedReports],
-      activityLogs: [...prev.activityLogs.filter((l) => l.tripId !== demo.trip.id), ...demo.activityLogs],
-      activeTripId: demo.trip.id,
-      demoDismissed: false,
-    }));
-    pushToast({ title: 'Wayanad Trip demo loaded', variant: 'success' });
-  }, [pushToast, state.user?.id]);
-
-  const clearDemoData = useCallback(() => {
-    setState((prev) => {
-      const demoId = 'demo-wayanad-trip';
-      const remainingTrips = prev.trips.filter((t) => t.id !== demoId);
-      return {
-        ...prev,
-        trips: remainingTrips,
-        categories: prev.categories.filter((c) => c.tripId !== demoId),
-        members: prev.members.filter((m) => m.tripId !== demoId),
-        contributions: prev.contributions.filter((c) => c.tripId !== demoId),
-        expenses: prev.expenses.filter((e) => e.tripId !== demoId),
-        settlements: prev.settlements.filter((s) => s.tripId !== demoId),
-        sharedReports: prev.sharedReports.filter((r) => r.tripId !== demoId),
-        activityLogs: prev.activityLogs.filter((l) => l.tripId !== demoId),
-        activeTripId:
-          prev.activeTripId === demoId ? remainingTrips[0]?.id ?? null : prev.activeTripId,
-        demoDismissed: true,
-      };
-    });
-    pushToast({ title: 'Demo data cleared' });
-  }, [pushToast]);
-
+  // Backup (user-scoped!)
   const exportBackupJson = useCallback(() => {
-    return JSON.stringify(state, null, 2);
-  }, [state]);
+    return JSON.stringify({ user, ...data }, null, 2);
+  }, [data, user]);
 
   const importBackupJson = useCallback(
     (jsonStr: string) => {
+      if (!user || sessionKind !== 'authenticated') {
+        return { ok: false, error: 'Sign in to an account before restoring a backup.' };
+      }
       try {
-        const parsed = JSON.parse(jsonStr) as AppDataState;
+        const parsed = JSON.parse(jsonStr) as Partial<UserScopedData>;
         if (!parsed || !Array.isArray(parsed.trips) || !Array.isArray(parsed.members)) {
           return { ok: false, error: 'Invalid TripLedger backup file format.' };
         }
-        setState((prev) => ({
-          ...parsed,
-          user: prev.user ?? parsed.user,
-          activeTripId: parsed.trips[0]?.id ?? null,
-        }));
+        // Re-assign organizerId of imported trips to the currently signed-in user (excluding demo trip)
+        const normalized = sanitizeUserScopedData(
+          {
+            ...parsed,
+            trips: parsed.trips
+              .filter((t) => t.id !== DEMO_TRIP_ID)
+              .map((t) => ({ ...t, organizerId: user.id })),
+          },
+          user.id
+        );
+        setData(normalized);
         pushToast({ title: 'Backup restored', variant: 'success' });
         return { ok: true };
       } catch {
         return { ok: false, error: 'Could not parse JSON backup file.' };
       }
     },
-    [pushToast]
+    [pushToast, sessionKind, user]
   );
 
-  // Expose reset helper on window for debugging if needed
   useEffect(() => {
     (window as unknown as Record<string, unknown>).__clearTripLedger = clearAllOfflineData;
   }, []);
@@ -1429,16 +1487,20 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     isSyncing,
     theme,
     toggleTheme,
-    user: state.user,
+    user,
+    sessionKind,
+    isDemoMode: sessionKind === 'demo',
     authMode: isSupabaseConfigured ? 'supabase' : 'local',
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
     sendPasswordReset,
-    continueAsDemoOrganizer,
+    launchDemo,
+    exitDemo,
+    continueAsDemoOrganizer: launchDemo,
     updateProfile,
     signOut,
-    trips: state.trips,
+    trips: userTrips,
     activeTrip,
     setActiveTripId,
     activeSummary,
@@ -1474,8 +1536,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     revokeShareLink,
     updateSharePrivacy,
     resolveSharedReport,
-    loadDemoData,
-    clearDemoData,
+    loadDemoData: launchDemo,
+    clearDemoData: exitDemo,
     exportBackupJson,
     importBackupJson,
     syncNow,

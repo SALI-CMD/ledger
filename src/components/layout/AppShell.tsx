@@ -1,12 +1,12 @@
 import React from 'react';
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   BarChart3,
-  Briefcase,
   ChevronDown,
   CloudOff,
   Home,
+  LogOut,
   Moon,
-  PieChart,
   Plus,
   Receipt,
   RefreshCw,
@@ -14,11 +14,10 @@ import {
   Sun,
   Users,
   Wallet,
-  Zap,
 } from 'lucide-react';
+import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { cn } from '@/lib/utils';
 
@@ -28,14 +27,13 @@ export type NavTab =
   | 'expenses'
   | 'reports'
   | 'trips'
-  | 'budgets'
   | 'profile';
 
 interface AppShellProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   onOpenQuickActions: () => void;
-  onOpenQuickExpense: () => void;
+  onOpenAddExpense: () => void;
   onOpenTripSwitcher: () => void;
   children: React.ReactNode;
 }
@@ -44,7 +42,7 @@ export function AppShell({
   activeTab,
   onSelectTab,
   onOpenQuickActions,
-  onOpenQuickExpense,
+  onOpenAddExpense,
   onOpenTripSwitcher,
   children,
 }: AppShellProps) {
@@ -57,16 +55,17 @@ export function AppShell({
     syncNow,
     theme,
     toggleTheme,
+    signOut,
   } = useTripLedger();
 
+  const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+
+  // Streamlined 4-item navigation (+ Active Trip switcher = 5 sidebar controls)
   const desktopNavItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'home', label: 'Dashboard', icon: Home },
-    { id: 'trips', label: 'Trips', icon: Briefcase },
-    { id: 'members', label: 'Members & Funds', icon: Users },
     { id: 'expenses', label: 'Expenses', icon: Receipt },
-    { id: 'budgets', label: 'Budgets', icon: PieChart },
+    { id: 'members', label: 'Members & Contributions', icon: Users },
     { id: 'reports', label: 'Reports & Settle', icon: BarChart3 },
-    { id: 'profile', label: 'Profile & Data', icon: Settings },
   ];
 
   const mobileNavLeft: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -78,6 +77,55 @@ export function AppShell({
     { id: 'reports', label: 'Reports', icon: BarChart3 },
   ];
 
+  const renderAvatarMenu = (trigger: React.ReactNode, align: 'start' | 'end' = 'end') => (
+    <DropdownMenu.Root>
+      <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content
+          align={align}
+          sideOffset={8}
+          className="z-50 w-60 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 text-[var(--card-foreground)] shadow-xl"
+        >
+          <div className="px-3 py-2 border-b border-[var(--border)] mb-1">
+            <p className="text-xs font-bold truncate">{user?.fullName}</p>
+            <p
+              title={user?.email}
+              className="text-[11px] text-[var(--muted-foreground)] break-all"
+            >
+              {user?.email}
+            </p>
+          </div>
+          <DropdownMenu.Item
+            onSelect={() => onSelectTab('profile')}
+            className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold outline-none hover:bg-[var(--muted)] cursor-pointer"
+          >
+            <Settings className="h-4 w-4 text-[var(--muted-foreground)]" />
+            <span>Settings &amp; Backup</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            onSelect={toggleTheme}
+            className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold outline-none hover:bg-[var(--muted)] cursor-pointer"
+          >
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-[var(--muted-foreground)]" />
+            ) : (
+              <Moon className="h-4 w-4 text-[var(--muted-foreground)]" />
+            )}
+            <span>{themeLabel}</span>
+          </DropdownMenu.Item>
+          <DropdownMenu.Separator className="my-1 h-px bg-[var(--border)]" />
+          <DropdownMenu.Item
+            onSelect={() => void signOut()}
+            className="flex min-h-[40px] items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-red-600 outline-none hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 cursor-pointer"
+          >
+            <LogOut className="h-4 w-4" />
+            <span>Sign out</span>
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)] flex flex-col lg:flex-row">
       {/* Desktop Sidebar */}
@@ -86,22 +134,17 @@ export function AppShell({
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#134E3D] text-white">
             <Wallet className="h-5 w-5" />
           </div>
-          <div>
-            <p className="font-display text-base font-extrabold tracking-tight leading-none">
-              TripLedger
-            </p>
-            <p className="text-[11px] text-[var(--muted-foreground)] mt-1">
-              Travel Together. Track Better.
-            </p>
-          </div>
+          <p className="font-display text-lg font-extrabold tracking-tight">
+            TripLedger
+          </p>
         </div>
 
-        {/* Active Trip Selector */}
+        {/* Active Trip Switcher */}
         <div className="px-4 pt-4">
           <button
             type="button"
             onClick={onOpenTripSwitcher}
-            className="w-full flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5 text-left hover:border-[#134E3D]/50 transition-smooth cursor-pointer"
+            className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3.5 py-2.5 text-left hover:border-[#134E3D]/50 transition-smooth cursor-pointer"
           >
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
@@ -125,7 +168,7 @@ export function AppShell({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={cn(
-                  'w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-smooth cursor-pointer',
+                  'w-full min-h-[44px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-smooth cursor-pointer',
                   active
                     ? 'bg-[#DCEFE5] text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]'
                     : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
@@ -140,36 +183,32 @@ export function AppShell({
 
         <div className="p-4 border-t border-[var(--border)] space-y-3">
           {activeTrip && !activeTrip.readOnly && (
-            <Button className="w-full" onClick={onOpenQuickExpense}>
-              <Zap className="h-4 w-4" />
-              Quick Expense
+            <Button className="w-full" onClick={onOpenAddExpense}>
+              <Plus className="h-4 w-4" />
+              Add Expense
             </Button>
           )}
-          <div className="flex items-center justify-between gap-2">
+          {renderAvatarMenu(
             <button
               type="button"
-              onClick={() => onSelectTab('profile')}
-              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+              title={user?.email}
+              className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--muted)] transition-smooth cursor-pointer"
             >
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
+                  {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold truncate">{user?.fullName}</p>
+                  <p className="text-[11px] text-[var(--muted-foreground)] truncate">
+                    {user?.email}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold truncate">{user?.fullName}</p>
-                <p className="text-[11px] text-[var(--muted-foreground)] truncate">
-                  {user?.email}
-                </p>
-              </div>
-            </button>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-            >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
-          </div>
+              <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
+            </button>,
+            'start'
+          )}
         </div>
       </aside>
 
@@ -177,18 +216,18 @@ export function AppShell({
       <div className="flex-1 flex flex-col min-w-0 lg:pl-64">
         {/* Top Mobile/Tablet & Status Bar */}
         <header className="fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--card)] pt-[env(safe-area-inset-top,0px)]">
-          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
-            <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2 px-3 py-2 sm:px-6">
+            <div className="flex items-center gap-2 min-w-0 lg:hidden">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#134E3D] text-white">
                 <Wallet className="h-4 w-4" />
               </div>
               <button
                 type="button"
                 onClick={onOpenTripSwitcher}
-                className="flex items-center gap-1.5 min-w-0 text-left cursor-pointer"
+                className="flex items-center gap-1 min-w-0 min-h-[44px] text-left cursor-pointer"
               >
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-[var(--muted-foreground)] leading-none">
+                  <p className="text-[11px] font-semibold text-[var(--muted-foreground)] leading-none">
                     TripLedger
                   </p>
                   <p className="font-display text-sm font-bold truncate mt-0.5">
@@ -212,13 +251,13 @@ export function AppShell({
               )}
             </div>
 
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
               <InstallAppButton
                 variant="secondary"
                 size="sm"
                 label="Install App"
                 compactOnMobile
-                className="rounded-full px-2.5 sm:px-3"
+                className="rounded-full min-h-[40px] px-2.5 sm:px-3"
               />
               {!isOnline && (
                 <Badge variant="danger" className="gap-1">
@@ -230,48 +269,28 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => void syncNow()}
-                  className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 cursor-pointer"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 cursor-pointer"
                 >
                   <RefreshCw className={cn('h-3 w-3', isSyncing && 'animate-spin')} />
                   Sync ({pendingSyncCount})
                 </button>
               )}
 
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onSelectTab('trips')}
-                className="lg:hidden px-2"
-                title="Manage Trips"
-              >
-                <Briefcase className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onSelectTab('budgets')}
-                className="lg:hidden px-2"
-                title="Budgets"
-              >
-                <PieChart className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={toggleTheme}
-                aria-label="Toggle theme"
-                className="lg:hidden px-2"
-              >
-                {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </Button>
-              <button
-                type="button"
-                onClick={() => onSelectTab('profile')}
-                aria-label="Open profile"
-                className="lg:hidden flex h-8 w-8 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white cursor-pointer"
-              >
-                {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
-              </button>
+              <div className="lg:hidden">
+                {renderAvatarMenu(
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    title={user?.email}
+                    className="flex h-11 w-11 items-center justify-center rounded-full cursor-pointer"
+                  >
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
+                      {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+                    </span>
+                  </button>,
+                  'end'
+                )}
+              </div>
             </div>
           </div>
         </header>
@@ -282,16 +301,16 @@ export function AppShell({
         </main>
       </div>
 
-      {/* Mobile Floating Quick Expense Button */}
+      {/* Mobile Floating + Button for Primary Action: Add Expense */}
       {activeTrip && !activeTrip.readOnly && (
         <button
           type="button"
-          onClick={onOpenQuickExpense}
-          aria-label="Quick Expense Entry"
-          className="lg:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 z-40 flex items-center gap-1.5 rounded-full bg-[#134E3D] px-4 py-3 text-xs font-bold text-white shadow-lg hover:bg-[#0F3F31] active:scale-95 transition-smooth dark:bg-[#2D8A6B] cursor-pointer"
+          onClick={onOpenAddExpense}
+          aria-label="Add Expense"
+          title="Add Expense"
+          className="lg:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom,0px))] right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#134E3D] text-white shadow-lg hover:bg-[#0F3F31] active:scale-95 transition-smooth dark:bg-[#2D8A6B] cursor-pointer"
         >
-          <Zap className="h-4 w-4" />
-          Quick Expense
+          <Plus className="h-6 w-6" />
         </button>
       )}
 
@@ -310,7 +329,7 @@ export function AppShell({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={cn(
-                  'flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
+                  'min-h-[44px] flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
                   active
                     ? 'text-[#134E3D] dark:text-[#6EE7B7]'
                     : 'text-[var(--muted-foreground)]'
@@ -322,13 +341,14 @@ export function AppShell({
             );
           })}
 
-          {/* Center Add Button */}
+          {/* Center Quick Add Button */}
           <div className="flex items-center justify-center">
             <button
               type="button"
               onClick={onOpenQuickActions}
-              aria-label="Quick Add"
-              className="flex h-12 w-12 -mt-4 items-center justify-center rounded-2xl bg-[#134E3D] text-white shadow-md hover:bg-[#0F3F31] active:scale-95 transition-smooth dark:bg-[#2D8A6B] cursor-pointer"
+              aria-label="More Add Actions"
+              title="Add Expense, Contribution, or Member"
+              className="flex h-12 w-12 -mt-3 items-center justify-center rounded-2xl bg-[#DCEFE5] text-[#134E3D] border border-[#134E3D]/20 shadow-sm hover:bg-[#CBE6D8] active:scale-95 transition-smooth dark:bg-[#193229] dark:text-[#BCE3D1] cursor-pointer"
             >
               <Plus className="h-6 w-6" />
             </button>
@@ -343,7 +363,7 @@ export function AppShell({
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={cn(
-                  'flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
+                  'min-h-[44px] flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
                   active
                     ? 'text-[#134E3D] dark:text-[#6EE7B7]'
                     : 'text-[var(--muted-foreground)]'

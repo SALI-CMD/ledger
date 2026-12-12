@@ -7,7 +7,7 @@ import { Input, Label } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { formatCurrency, formatMajorInput, getCurrencyConfig, toMinorUnits } from '@/lib/currency';
 
-export function BudgetsPage() {
+export function BudgetsPage({ embedded = false }: { embedded?: boolean }) {
   const {
     activeTrip,
     activeSummary,
@@ -50,14 +50,16 @@ export function BudgetsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="font-display text-2xl font-extrabold tracking-tight">
-          Budget Management
-        </h1>
-        <p className="text-sm text-[var(--muted-foreground)]">
-          Track overall trip spending limits and per-category allocations.
-        </p>
-      </div>
+      {!embedded && (
+        <div>
+          <h1 className="font-display text-2xl font-extrabold tracking-tight">
+            Budget Management
+          </h1>
+          <p className="text-sm text-[var(--muted-foreground)]">
+            Track overall trip spending limits and per-category allocations.
+          </p>
+        </div>
+      )}
 
       {/* Overall Budget Summary */}
       <Card>

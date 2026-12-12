@@ -135,17 +135,17 @@ export function AddFundModal({
               <Wallet className="h-4 w-4" />
             </div>
             <DialogTitle>
-              {editingContribution ? 'Edit Fund Payment' : 'Add Fund Collection'}
+              {editingContribution ? 'Edit Contribution' : 'Record Contribution'}
             </DialogTitle>
           </div>
           <DialogDescription>
-            Record a full or installment payment into {activeTrip.name}.
+            Record a full or partial contribution into {activeTrip.name}.
           </DialogDescription>
         </DialogHeader>
 
         {tripMembers.length === 0 ? (
           <div className="rounded-xl bg-[var(--muted)] p-4 text-sm text-[var(--muted-foreground)]">
-            Add at least one team member before collecting funds.
+            Add at least one member before recording contributions.
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -266,7 +266,7 @@ export function AddFundModal({
             </div>
 
             <Button type="submit" className="w-full" size="lg">
-              {editingContribution ? 'Save Changes' : 'Record Fund Payment'}
+              {editingContribution ? 'Save Changes' : 'Record Contribution'}
             </Button>
           </form>
         )}

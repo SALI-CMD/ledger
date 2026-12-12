@@ -113,6 +113,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       catName: 'Vehicle Rental',
       dateTime: '2026-12-10T07:30:00',
       method: 'UPI' as const,
+      paidByMemberId: 'demo-member-1',
       notes: '3-day base rental advance paid at pickup',
     },
     {
@@ -122,6 +123,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       catName: 'Petrol / Diesel',
       dateTime: '2026-12-10T11:15:00',
       method: 'Cash' as const,
+      paidByMemberId: 'demo-member-1',
       notes: 'Kalpetta highway fuel station',
     },
     {
@@ -131,6 +133,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       catName: 'Accommodation',
       dateTime: '2026-12-10T19:00:00',
       method: 'Bank Transfer' as const,
+      paidByMemberId: 'demo-member-2',
       notes: 'Group cottages check-in settlement',
     },
     {
@@ -140,6 +143,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       catName: 'Food',
       dateTime: '2026-12-11T14:20:00',
       method: 'UPI' as const,
+      paidByMemberId: 'demo-member-1',
       notes: 'Traditional sadhya & evening meals for 10',
     },
     {
@@ -149,6 +153,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       catName: 'Others',
       dateTime: '2026-12-12T10:00:00',
       method: 'Cash' as const,
+      paidByMemberId: 'demo-member-3',
       notes: 'Combined park permits and local snacks',
     },
   ];
@@ -166,6 +171,7 @@ export function createDemoDataset(organizerId: string): DemoDataset {
       dateTime: e.dateTime,
       paymentMethod: e.method,
       paymentSource: 'pooled_fund',
+      paidByMemberId: e.paidByMemberId,
       notes: e.notes,
       splitType: 'equal_all',
       splits: buildEqualSplits(e.id, amountMinor, memberIds),

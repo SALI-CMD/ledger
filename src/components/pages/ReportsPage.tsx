@@ -49,6 +49,7 @@ export function ReportsPage() {
     tripExpenses,
     tripSettlements,
     tripSharedReports,
+    tripActivityLogs,
     recordSettlement,
     deleteSettlement,
     createShareLink,
@@ -412,7 +413,7 @@ export function ReportsPage() {
       {/* Member Settlement Summary */}
       <Card>
         <CardHeader>
-          <CardTitle>Individual Member Settlement Statement</CardTitle>
+          <CardTitle>Settle Up — Member Settlement Statement</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           {/* Mobile Settlement Cards (Zero horizontal scroll) */}
@@ -717,13 +718,35 @@ export function ReportsPage() {
         </CardContent>
       </Card>
 
+      {/* Activity History */}
+      {tripActivityLogs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Trip Activity History</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {tripActivityLogs.slice(0, 10).map((log) => (
+              <div
+                key={log.id}
+                className="flex items-center justify-between gap-3 text-xs py-1.5 border-b border-[var(--border)] last:border-0"
+              >
+                <span className="font-medium">{log.summary}</span>
+                <span className="shrink-0 text-[var(--muted-foreground)]">
+                  {formatShortDate(log.createdAt)}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Share Report Modal */}
       <Dialog open={shareOpen} onOpenChange={setShareOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Share Read-Only Trip Report</DialogTitle>
             <DialogDescription>
-              Team members can view the live financial report without creating an account.
+              Members can view the live financial report without creating an account.
               Phone numbers and screenshots are hidden by default.
             </DialogDescription>
           </DialogHeader>

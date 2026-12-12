@@ -10,6 +10,7 @@ import type {
   Trip,
   TripFinancialSummary,
 } from '@/types';
+import { getCategoryMeta } from './constants';
 
 /**
  * Distributes `totalMinor` equally across `memberIds`, assigning any leftover single minor units
@@ -317,7 +318,7 @@ export function calculateTripFinancials(
     return {
       categoryId: cat.id,
       categoryName: cat.name,
-      color: cat.color,
+      color: getCategoryMeta(cat.name, cat.color).color,
       plannedMinor: cat.budgetMinor,
       actualMinor,
       remainingMinor,
@@ -334,7 +335,7 @@ export function calculateTripFinancials(
       categoryBreakdown.push({
         categoryId: exp.categoryId,
         categoryName: exp.categoryName,
-        color: '#8A9A93',
+        color: getCategoryMeta(exp.categoryName).color,
         plannedMinor: 0,
         actualMinor,
         remainingMinor: 0,
@@ -343,6 +344,8 @@ export function calculateTripFinancials(
       });
     }
   }
+
+  categoryBreakdown.sort((a, b) => b.actualMinor - a.actualMinor);
 
   // Daily breakdown sorted ascending by YYYY-MM-DD
   const dailyMap = new Map<

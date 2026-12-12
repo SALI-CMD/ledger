@@ -35,7 +35,6 @@ export function TripsPage({ onCreateTrip, onEditTrip }: TripsPageProps) {
     duplicateTrip,
     deleteTrip,
     setTripStatus,
-    loadDemoData,
   } = useTripLedger();
 
   const [showArchived, setShowArchived] = useState(false);
@@ -76,16 +75,13 @@ export function TripsPage({ onCreateTrip, onEditTrip }: TripsPageProps) {
             <p className="text-sm text-[var(--muted-foreground)]">
               {showArchived
                 ? 'Trips you archive will appear here.'
-                : 'Start by creating a trip or loading the Wayanad demo dataset.'}
+                : 'Start by creating your first trip.'}
             </p>
             {!showArchived && (
               <div className="flex flex-wrap justify-center gap-2 pt-2">
                 <Button onClick={onCreateTrip}>
                   <Plus className="h-4 w-4" />
                   Create Trip
-                </Button>
-                <Button variant="secondary" onClick={loadDemoData}>
-                  Load Wayanad Demo
                 </Button>
               </div>
             )}

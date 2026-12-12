@@ -1,4 +1,4 @@
-import { Check, MapPin, Plus } from 'lucide-react';
+import { Briefcase, Check, MapPin, Plus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -9,12 +9,14 @@ interface TripSwitcherModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onCreateTrip: () => void;
+  onManageTrips: () => void;
 }
 
 export function TripSwitcherModal({
   open,
   onOpenChange,
   onCreateTrip,
+  onManageTrips,
 }: TripSwitcherModalProps) {
   const { trips, activeTrip, setActiveTripId } = useTripLedger();
   const visibleTrips = trips.filter((t) => !t.archived);
@@ -25,7 +27,7 @@ export function TripSwitcherModal({
         <DialogHeader>
           <DialogTitle>Switch Trip</DialogTitle>
           <DialogDescription>
-            Choose an active trip or create a new one.
+            Choose an active trip, create a new trip, or manage archived trips.
           </DialogDescription>
         </DialogHeader>
 
@@ -45,7 +47,7 @@ export function TripSwitcherModal({
                     setActiveTripId(t.id);
                     onOpenChange(false);
                   }}
-                  className={`w-full flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-smooth cursor-pointer ${
+                  className={`w-full min-h-[44px] flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-smooth cursor-pointer ${
                     isSelected
                       ? 'border-[#134E3D] bg-[#DCEFE5]/40 dark:border-[#2D8A6B] dark:bg-[#193229]/60'
                       : 'border-[var(--border)] hover:bg-[var(--muted)]'
@@ -74,16 +76,27 @@ export function TripSwitcherModal({
           )}
         </div>
 
-        <Button
-          className="w-full mt-4"
-          onClick={() => {
-            onOpenChange(false);
-            onCreateTrip();
-          }}
-        >
-          <Plus className="h-4 w-4" />
-          Create New Trip
-        </Button>
+        <div className="mt-4 grid grid-cols-2 gap-2.5">
+          <Button
+            variant="outline"
+            onClick={() => {
+              onOpenChange(false);
+              onManageTrips();
+            }}
+          >
+            <Briefcase className="h-4 w-4" />
+            All trips
+          </Button>
+          <Button
+            onClick={() => {
+              onOpenChange(false);
+              onCreateTrip();
+            }}
+          >
+            <Plus className="h-4 w-4" />
+            New trip
+          </Button>
+        </div>
       </DialogContent>
     </Dialog>
   );

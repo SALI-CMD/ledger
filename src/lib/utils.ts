@@ -60,6 +60,77 @@ export function todayIsoDate(): string {
   return `${y}-${m}-${d}`;
 }
 
+export interface TripProgressInfo {
+  totalDays: number;
+  currentDay: number;
+  daysLeft: number;
+  phase: 'upcoming' | 'active' | 'ended';
+  label: string;
+  tileLabel: string;
+  isLastDayOrPast: boolean;
+}
+
+export function getTripProgress(startDate: string, endDate: string): TripProgressInfo {
+  const start = new Date(`${startDate}T00:00:00`);
+  const end = new Date(`${endDate}T00:00:00`);
+  const today = new Date(`${todayIsoDate()}T00:00:00`);
+  const msPerDay = 86_400_000;
+
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+    return {
+      totalDays: 1,
+      currentDay: 1,
+      daysLeft: 0,
+      phase: 'active',
+      label: 'Active trip',
+      tileLabel: 'Active trip',
+      isLastDayOrPast: false,
+    };
+  }
+
+  const totalDays = Math.max(1, Math.round((end.getTime() - start.getTime()) / msPerDay) + 1);
+
+  if (today.getTime() < start.getTime()) {
+    const daysUntil = Math.max(1, Math.round((start.getTime() - today.getTime()) / msPerDay));
+    return {
+      totalDays,
+      currentDay: 0,
+      daysLeft: totalDays,
+      phase: 'upcoming',
+      label: `Starts in ${daysUntil} ${daysUntil === 1 ? 'day' : 'days'}`,
+      tileLabel: `${totalDays}-day trip`,
+      isLastDayOrPast: false,
+    };
+  }
+
+  if (today.getTime() > end.getTime()) {
+    return {
+      totalDays,
+      currentDay: totalDays,
+      daysLeft: 0,
+      phase: 'ended',
+      label: `Ended · ${totalDays} ${totalDays === 1 ? 'day' : 'days'}`,
+      tileLabel: 'Ready to settle up',
+      isLastDayOrPast: true,
+    };
+  }
+
+  const currentDay = Math.max(1, Math.round((today.getTime() - start.getTime()) / msPerDay) + 1);
+  const daysLeft = Math.max(0, totalDays - currentDay);
+  return {
+    totalDays,
+    currentDay,
+    daysLeft,
+    phase: 'active',
+    label: `Day ${currentDay} of ${totalDays}`,
+    tileLabel:
+      daysLeft === 0
+        ? 'Last day · settle up'
+        : `${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} to go`,
+    isLastDayOrPast: daysLeft === 0,
+  };
+}
+
 export function nowLocalDateTimeInput(): string {
   const now = new Date();
   const y = now.getFullYear();

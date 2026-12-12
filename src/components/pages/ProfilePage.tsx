@@ -26,12 +26,13 @@ export function ProfilePage() {
     signOut,
     theme,
     toggleTheme,
+    isDemoMode,
     isOnline,
     pendingSyncCount,
     isSyncing,
     syncNow,
-    loadDemoData,
-    clearDemoData,
+    launchDemo,
+    exitDemo,
     exportBackupJson,
     importBackupJson,
     pushToast,
@@ -75,18 +76,18 @@ export function ProfilePage() {
     <div className="space-y-5 max-w-2xl">
       <div>
         <h1 className="font-display text-2xl font-extrabold tracking-tight">
-          Profile & App Settings
+          Settings &amp; Backup
         </h1>
         <p className="text-sm text-[var(--muted-foreground)]">
-          Manage organizer profile, theme, offline sync, demo data, and JSON backups.
+          Manage your profile, theme, offline sync, sample demo data, and JSON backups.
         </p>
       </div>
 
       {/* Organizer Profile */}
       <Card>
         <CardHeader>
-          <CardTitle>Organizer Profile</CardTitle>
-          <CardDescription>{user?.email}</CardDescription>
+          <CardTitle>Account Profile</CardTitle>
+          <CardDescription title={user?.email}>{user?.email}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSaveProfile} className="space-y-4">
@@ -150,17 +151,20 @@ export function ProfilePage() {
             <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
             Sync Pending ({pendingSyncCount})
           </Button>
-          <Button variant="secondary" onClick={loadDemoData}>
-            <Database className="h-4 w-4" />
-            Load Wayanad Demo Data
-          </Button>
-          <Button
-            variant="destructiveOutline"
-            onClick={() => setConfirmClearDemo(true)}
-          >
-            <Trash2 className="h-4 w-4" />
-            Clear Demo Data
-          </Button>
+          {!isDemoMode ? (
+            <Button variant="secondary" onClick={launchDemo}>
+              <Database className="h-4 w-4" />
+              Launch Instant Demo
+            </Button>
+          ) : (
+            <Button
+              variant="destructiveOutline"
+              onClick={() => setConfirmClearDemo(true)}
+            >
+              <Trash2 className="h-4 w-4" />
+              Exit Demo
+            </Button>
+          )}
         </CardContent>
       </Card>
 
@@ -216,7 +220,7 @@ export function ProfilePage() {
           </div>
           <Button variant="destructiveOutline" onClick={() => void signOut()}>
             <LogOut className="h-4 w-4" />
-            Logout
+            Sign out
           </Button>
         </CardContent>
       </Card>
@@ -224,10 +228,10 @@ export function ProfilePage() {
       <ConfirmDialog
         open={confirmClearDemo}
         onOpenChange={setConfirmClearDemo}
-        title="Clear Demo Data?"
-        description="This will remove the Wayanad Trip demo data while keeping any custom trips you created."
-        confirmLabel="Clear Demo Data"
-        onConfirm={clearDemoData}
+        title="Exit Demo Mode?"
+        description="This will close the isolated Wayanad Trip demo sandbox and return to the sign-in screen."
+        confirmLabel="Exit Demo"
+        onConfirm={exitDemo}
       />
     </div>
   );

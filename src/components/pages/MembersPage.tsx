@@ -87,7 +87,7 @@ export function MembersPage({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight">
-            Team Members & Funds
+            Members &amp; Contributions
           </h1>
           <p className="text-sm text-[var(--muted-foreground)]">
             {activeSummary.totalMembers} members ·{' '}
@@ -99,7 +99,7 @@ export function MembersPage({
           <div className="flex items-center gap-2">
             <Button variant="secondary" onClick={() => onCollectFund()}>
               <Wallet className="h-4 w-4" />
-              Add Fund
+              Record contribution
             </Button>
             <Button onClick={onAddMember}>
               <UserPlus className="h-4 w-4" />
@@ -209,7 +209,7 @@ export function MembersPage({
                           onClick={() => onCollectFund(ms.memberId)}
                         >
                           <Wallet className="h-3.5 w-3.5" />
-                          Collect
+                          Record
                         </Button>
                       )}
                       {!isReadOnly && member && (
