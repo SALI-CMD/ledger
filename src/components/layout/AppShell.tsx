@@ -58,7 +58,15 @@ export function AppShell({
     signOut,
   } = useTripLedger();
 
+  const [avatarFailed, setAvatarFailed] = React.useState(false);
+
+  React.useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
+
   const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  const initials = user?.fullName?.slice(0, 2).toUpperCase() || 'TL';
+  const showAvatarImg = Boolean(user?.avatarUrl && !avatarFailed);
 
   // Streamlined 4-item navigation (+ Active Trip switcher = 5 sidebar controls)
   const desktopNavItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -195,8 +203,18 @@ export function AppShell({
               className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--muted)] transition-smooth cursor-pointer"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                  {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#134E3D] text-xs font-bold text-white">
+                  {showAvatarImg ? (
+                    <img
+                      src={user?.avatarUrl}
+                      alt={user?.fullName || 'Organizer'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setAvatarFailed(true)}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    initials
+                  )}
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">{user?.fullName}</p>
@@ -284,8 +302,18 @@ export function AppShell({
                     title={user?.email}
                     className="flex h-11 w-11 items-center justify-center rounded-full cursor-pointer"
                   >
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                      {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+                    <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#134E3D] text-xs font-bold text-white">
+                      {showAvatarImg ? (
+                        <img
+                          src={user?.avatarUrl}
+                          alt={user?.fullName || 'Organizer'}
+                          referrerPolicy="no-referrer"
+                          onError={() => setAvatarFailed(true)}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        initials
+                      )}
                     </span>
                   </button>,
                   'end'

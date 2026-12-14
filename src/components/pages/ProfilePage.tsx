@@ -78,9 +78,25 @@ export function ProfilePage() {
 
       {/* Organizer Profile */}
       <Card>
-        <CardHeader>
-          <CardTitle>Account Profile</CardTitle>
-          <CardDescription title={user?.email}>{user?.email}</CardDescription>
+        <CardHeader className="flex flex-row items-center gap-3 space-y-0">
+          {user?.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt={user.fullName}
+              referrerPolicy="no-referrer"
+              className="h-11 w-11 shrink-0 rounded-full object-cover border border-[var(--border)]"
+            />
+          ) : (
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-sm font-bold text-white">
+              {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+            </div>
+          )}
+          <div className="min-w-0">
+            <CardTitle>Account Profile</CardTitle>
+            <CardDescription title={user?.email} className="truncate">
+              {user?.email}
+            </CardDescription>
+          </div>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSaveProfile} className="space-y-4">

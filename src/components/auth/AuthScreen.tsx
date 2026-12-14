@@ -37,6 +37,8 @@ export function AuthScreen() {
     signUpWithEmail,
     signInWithGoogle,
     sendPasswordReset,
+    authError,
+    clearAuthError,
     theme,
     toggleTheme,
     authMode,
@@ -50,10 +52,14 @@ export function AuthScreen() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  const visibleError = error || authError;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    clearAuthError();
     setInfo(null);
     setLoading(true);
     try {
@@ -116,6 +122,7 @@ export function AuthScreen() {
                 onClick={() => {
                   setTab('login');
                   setError(null);
+                  clearAuthError();
                   setInfo(null);
                 }}
                 className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
@@ -131,6 +138,7 @@ export function AuthScreen() {
                 onClick={() => {
                   setTab('signup');
                   setError(null);
+                  clearAuthError();
                   setInfo(null);
                 }}
                 className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
@@ -143,9 +151,9 @@ export function AuthScreen() {
               </button>
             </div>
 
-            {error && (
+            {visibleError && (
               <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-                {error}
+                {visibleError}
               </div>
             )}
             {info && (
@@ -239,12 +247,12 @@ export function AuthScreen() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full" size="lg" disabled={loading}>
+              <Button type="submit" className="w-full" size="lg" disabled={loading || googleLoading}>
                 {tab === 'login'
-                  ? 'Sign In'
+                  ? loading ? 'Signing in...' : 'Sign In'
                   : tab === 'signup'
-                    ? 'Create Account'
-                    : 'Send Reset Link'}
+                    ? loading ? 'Creating account...' : 'Create Account'
+                    : loading ? 'Sending...' : 'Send Reset Link'}
                 <ArrowRight className="h-4 w-4" />
               </Button>
 
@@ -272,15 +280,26 @@ export function AuthScreen() {
                 type="button"
                 variant="outline"
                 className="w-full"
+                disabled={loading || googleLoading}
                 onClick={async () => {
                   setError(null);
+                  clearAuthError();
                   setInfo(null);
-                  const res = await signInWithGoogle();
-                  if (res.error) setError(res.error);
+                  setGoogleLoading(true);
+                  try {
+                    const res = await signInWithGoogle();
+                    if (res.error) {
+                      setError(res.error);
+                      setGoogleLoading(false);
+                    }
+                  } catch {
+                    setError('Could not start Google sign-in. Please try again.');
+                    setGoogleLoading(false);
+                  }
                 }}
               >
                 <GoogleGIcon />
-                Continue with Google
+                {googleLoading ? 'Opening Google...' : 'Continue with Google'}
               </Button>
               <InstallAppButton
                 variant="outline"

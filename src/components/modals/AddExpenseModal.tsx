@@ -28,7 +28,7 @@ import {
   getCurrencyConfig,
   toMinorUnits,
 } from '@/lib/currency';
-import { cn, fileToDataUrl, nowLocalDateTimeInput, todayIsoDate } from '@/lib/utils';
+import { cn, fileToDataUrl, generateId, nowLocalDateTimeInput, todayIsoDate } from '@/lib/utils';
 import type { Expense, ExpenseSplit, PaymentSource, SplitType } from '@/types';
 
 interface AddExpenseModalProps {
@@ -298,8 +298,8 @@ export function AddExpenseModal({
       splits = buildEqualSplits(expId, amountMinor, selectedMemberIds);
     } else if (effectiveSplitType === 'custom_amount') {
       const entries = tripMembers
-        .map((m, idx) => ({
-          id: `${expId}-split-${idx}`,
+        .map((m) => ({
+          id: generateId('split'),
           expenseId: expId,
           memberId: m.id,
           amountMinor: toMinorUnits(customAmounts[m.id] || '0', currencyCfg.decimals),

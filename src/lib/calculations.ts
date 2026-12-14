@@ -11,6 +11,7 @@ import type {
   TripFinancialSummary,
 } from '@/types';
 import { getCategoryMeta } from './constants';
+import { generateId } from './utils';
 
 /**
  * Distributes `totalMinor` equally across `memberIds`, assigning any leftover single minor units
@@ -26,11 +27,11 @@ export function buildEqualSplits(
   const base = Math.floor(totalMinor / count);
   let remainder = totalMinor % count;
 
-  return memberIds.map((memberId, index) => {
+  return memberIds.map((memberId) => {
     const extra = remainder > 0 ? 1 : 0;
     if (remainder > 0) remainder -= 1;
     return {
-      id: `${expenseId}-split-${index}`,
+      id: generateId('split'),
       expenseId,
       memberId,
       amountMinor: base + extra,
@@ -70,7 +71,7 @@ export function buildPercentageSplits(
   }
 
   return raw.map((item) => ({
-    id: `${expenseId}-split-${item.idx}`,
+    id: generateId('split'),
     expenseId,
     memberId: item.memberId,
     amountMinor: item.floored,

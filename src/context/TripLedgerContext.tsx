@@ -56,6 +56,8 @@ interface TripLedgerContextValue {
   user: UserProfile | null;
   sessionKind: SessionKind;
   authMode: 'supabase' | 'local';
+  authError: string | null;
+  clearAuthError: () => void;
   signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithEmail: (email: string, password: string, fullName: string) => Promise<{ error?: string }>;
   signInWithGoogle: () => Promise<{ error?: string }>;
@@ -152,6 +154,9 @@ function mapSupabaseUser(u: {
   user_metadata?: Record<string, unknown>;
   created_at: string;
 }): UserProfile {
+  const rawAvatar =
+    (u.user_metadata?.avatar_url as string | undefined) ||
+    (u.user_metadata?.picture as string | undefined);
   return {
     id: u.id,
     email: u.email ?? '',
@@ -160,10 +165,78 @@ function mapSupabaseUser(u: {
       (u.user_metadata?.name as string) ||
       u.email?.split('@')[0] ||
       'Organizer',
-    avatarUrl: u.user_metadata?.avatar_url as string | undefined,
+    avatarUrl: rawAvatar,
     defaultCurrency: 'INR',
     createdAt: u.created_at,
   };
+}
+
+function consumeOAuthUrlParams(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const searchErr = url.searchParams.get('error');
+    const searchDesc = url.searchParams.get('error_description');
+
+    const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
+    const hashParams = new URLSearchParams(rawHash);
+    const hashErr = hashParams.get('error');
+    const hashDesc = hashParams.get('error_description');
+
+    const oauthErr = searchErr || hashErr;
+    const oauthDesc = searchDesc || hashDesc;
+
+    let changed = false;
+    for (const key of ['error', 'error_code', 'error_description']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+      if (hashParams.has(key)) {
+        hashParams.delete(key);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      const nextHash = hashParams.toString();
+      const nextSearch = url.searchParams.toString();
+      const cleanUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${nextHash ? `#${nextHash}` : ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+
+    if (!oauthErr) return null;
+    if (
+      oauthErr === 'access_denied' ||
+      (oauthDesc && /cancel|denied/i.test(oauthDesc))
+    ) {
+      return 'Google sign-in was cancelled. You can try again anytime.';
+    }
+    return oauthDesc || 'Google sign-in could not be completed. Please try again.';
+  } catch {
+    return null;
+  }
+}
+
+function stripAuthCallbackCodeFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    const hasCode = url.searchParams.has('code');
+    const hasAccessHash =
+      url.hash.includes('access_token=') || url.hash.includes('refresh_token=');
+    if (!hasCode && !hasAccessHash) return;
+    url.searchParams.delete('code');
+    url.searchParams.delete('state');
+    const nextSearch = url.searchParams.toString();
+    window.history.replaceState(
+      {},
+      '',
+      `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+    );
+  } catch {
+    // ignore URL cleanup error
+  }
 }
 
 function safeGetLocalStorage(key: string): string | null {
@@ -209,6 +282,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(() => consumeOAuthUrlParams());
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
@@ -220,6 +294,13 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   });
 
   const recentSubmissionRef = useRef<{ signature: string; timestamp: number } | null>(null);
+  const syncInFlightRef = useRef(false);
+  const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedUserIdRef = useRef<string | null>(null);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
 
   const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
     const id = generateId('toast');
@@ -250,49 +331,419 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
+  const ENTITY_ORDER: Record<OfflineSyncItem['entityType'], number> = {
+    trip: 1,
+    category: 2,
+    member: 3,
+    contribution: 4,
+    expense: 5,
+    settlement: 6,
+    share: 7,
+  };
+
+  const flushSyncQueueForUser = useCallback(
+    async (targetUserId: string, options?: { notify?: boolean }) => {
+      if (
+        !isSupabaseConfigured ||
+        !supabase ||
+        !targetUserId ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        return;
+      }
+      if (syncInFlightRef.current) return;
+
+      const rawQueue = await getPendingSyncItems(targetUserId);
+      if (rawQueue.length === 0) return;
+
+      const queue = [...rawQueue].sort((a, b) => {
+        if (a.operation !== b.operation) {
+          return a.operation === 'upsert' ? -1 : 1;
+        }
+        const orderDiff = ENTITY_ORDER[a.entityType] - ENTITY_ORDER[b.entityType];
+        if (orderDiff !== 0) return orderDiff;
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+
+      syncInFlightRef.current = true;
+      setIsSyncing(true);
+      let syncedCount = 0;
+
+      try {
+        for (const item of queue) {
+          let syncErr: { message?: string } | null = null;
+          try {
+            if (item.entityType === 'trip') {
+              if (item.operation === 'upsert') {
+                const t = item.payload as Trip;
+                const { error } = await supabase.from('trips').upsert({
+                  id: t.id,
+                  organizer_id: targetUserId,
+                  name: t.name,
+                  destination: t.destination,
+                  start_date: t.startDate,
+                  end_date: t.endDate,
+                  description: t.description ?? null,
+                  cover_image: t.coverImage ?? null,
+                  estimated_budget_minor: t.estimatedBudgetMinor,
+                  expected_contribution_minor: t.expectedContributionMinor,
+                  currency: t.currency,
+                  status: t.status,
+                  archived: t.archived,
+                  read_only: t.readOnly,
+                });
+                syncErr = error;
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('trips')
+                    .delete()
+                    .eq('id', payload.id)
+                    .eq('organizer_id', targetUserId);
+                  syncErr = error;
+                }
+              }
+            } else if (item.entityType === 'category' && item.operation === 'upsert') {
+              const cat = item.payload as Category;
+              const { error } = await supabase.from('categories').upsert({
+                id: cat.id,
+                trip_id: cat.tripId,
+                name: cat.name,
+                budget_minor: cat.budgetMinor,
+                is_custom: cat.isCustom,
+                color: cat.color,
+              });
+              syncErr = error;
+            } else if (item.entityType === 'member') {
+              if (item.operation === 'upsert') {
+                const m = item.payload as Member;
+                const baseRow = {
+                  id: m.id,
+                  trip_id: m.tripId,
+                  full_name: m.fullName,
+                  phone: m.phone ?? null,
+                  expected_contribution_minor: m.expectedContributionMinor,
+                  fund_minor: m.fundMinor ?? 0,
+                  pay_mode: m.payMode ?? 'cash',
+                  notes: m.notes ?? null,
+                };
+                const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
+                if (upsertErr) {
+                  // Fallback if remote schema has not yet run 003_member_pay_mode.sql
+                  const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
+                  const { error: fallbackErr } = await supabase
+                    .from('members')
+                    .upsert(withoutPayMode);
+                  syncErr = fallbackErr;
+                }
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('members')
+                    .delete()
+                    .eq('id', payload.id);
+                  syncErr = error;
+                }
+              }
+            } else if (item.entityType === 'contribution') {
+              if (item.operation === 'upsert') {
+                const c = item.payload as Contribution;
+                const { error } = await supabase.from('contributions').upsert({
+                  id: c.id,
+                  trip_id: c.tripId,
+                  member_id: c.memberId,
+                  amount_minor: c.amountMinor,
+                  payment_date: c.paymentDate,
+                  payment_method: c.paymentMethod,
+                  transaction_ref: c.transactionRef ?? null,
+                  notes: c.notes ?? null,
+                  screenshot_url: c.screenshotUrl ?? null,
+                });
+                syncErr = error;
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('contributions')
+                    .delete()
+                    .eq('id', payload.id);
+                  syncErr = error;
+                }
+              }
+            } else if (item.entityType === 'expense') {
+              if (item.operation === 'upsert') {
+                const e = item.payload as Expense;
+                const { error } = await supabase.from('expenses').upsert({
+                  id: e.id,
+                  trip_id: e.tripId,
+                  title: e.title,
+                  amount_minor: e.amountMinor,
+                  category_id: e.categoryId || null,
+                  category_name: e.categoryName,
+                  date_time: e.dateTime,
+                  payment_method: e.paymentMethod,
+                  payment_source: e.paymentSource,
+                  paid_by_member_id: e.paidByMemberId ?? null,
+                  notes: e.notes ?? null,
+                  receipt_url: e.receiptUrl ?? null,
+                  split_type: e.splitType,
+                });
+                syncErr = error;
+                if (!syncErr) {
+                  await supabase
+                    .from('expense_splits')
+                    .delete()
+                    .eq('expense_id', e.id);
+                  if (Array.isArray(e.splits) && e.splits.length > 0) {
+                    const splitRows = e.splits.map((s) => ({
+                      id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                        s.id
+                      )
+                        ? s.id
+                        : generateId('split'),
+                      expense_id: e.id,
+                      member_id: s.memberId,
+                      amount_minor: s.amountMinor,
+                      percentage: s.percentage ?? null,
+                    }));
+                    const { error: splitsErr } = await supabase
+                      .from('expense_splits')
+                      .upsert(splitRows);
+                    syncErr = splitsErr;
+                  }
+                }
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('expenses')
+                    .delete()
+                    .eq('id', payload.id);
+                  syncErr = error;
+                }
+              }
+            } else if (item.entityType === 'settlement') {
+              if (item.operation === 'upsert') {
+                const s = item.payload as SettlementRecord;
+                const { error } = await supabase.from('settlements').upsert({
+                  id: s.id,
+                  trip_id: s.tripId,
+                  member_id: s.memberId,
+                  kind: s.kind,
+                  amount_minor: s.amountMinor,
+                  status: s.status,
+                  completed_at: s.completedAt ?? null,
+                  notes: s.notes ?? null,
+                });
+                syncErr = error;
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('settlements')
+                    .delete()
+                    .eq('id', payload.id);
+                  syncErr = error;
+                }
+              }
+            } else if (item.entityType === 'share' && item.operation === 'upsert') {
+              const r = item.payload as SharedReport;
+              const { error } = await supabase.from('shared_reports').upsert({
+                id: r.id,
+                trip_id: r.tripId,
+                share_token: r.shareToken,
+                password_hash: r.passwordHash ?? null,
+                is_revoked: r.isRevoked,
+                include_phone_numbers: r.includePhoneNumbers,
+                include_screenshots: r.includeScreenshots,
+                expires_at: r.expiresAt ?? null,
+              });
+              syncErr = error;
+            }
+          } catch {
+            continue;
+          }
+
+          if (!syncErr) {
+            await removeSyncItem(item.id);
+            syncedCount += 1;
+          }
+        }
+
+        const remaining = await getPendingSyncItems(targetUserId);
+        setPendingSyncCount(remaining.length);
+        setData((prev) => ({
+          ...prev,
+          contributions: prev.contributions.map((c) => ({ ...c, syncStatus: 'synced' })),
+          expenses: prev.expenses.map((e) => ({ ...e, syncStatus: 'synced' })),
+        }));
+        if (options?.notify && syncedCount > 0) {
+          pushToast({
+            title: 'Offline changes synced',
+            description: 'All pending records are up to date.',
+            variant: 'success',
+          });
+        }
+      } finally {
+        syncInFlightRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [pushToast]
+  );
+
   /**
    * Hydrates strictly the given real user's data after clearing any stale/previous state.
    */
-  const hydrateAuthenticatedUser = useCallback(async (profile: UserProfile) => {
-    if (!profile.id) return;
+  const hydrateAuthenticatedUser = useCallback(
+    async (profile: UserProfile) => {
+      if (!profile.id) return;
 
-    // 1. Immediately clear any previous user's in-memory data
-    setSessionKind('authenticated');
-    setUser(profile);
-    setData(createEmptyUserData());
+      const isSameUser = hydratedUserIdRef.current === profile.id;
+      hydratedUserIdRef.current = profile.id;
 
-    // 2. Load this user's own namespaced offline state
-    const localData = await withTimeout(
-      loadUserScopedData(profile.id),
-      2000,
-      createEmptyUserData()
-    );
-    setData(localData);
-
-    const queue = await withTimeout(getPendingSyncItems(profile.id), 1500, []);
-    setPendingSyncCount(queue.length);
-
-    // 3. If Supabase is configured, fetch authoritative trips owned by this user
-    if (isSupabaseConfigured && supabase) {
-      try {
-        const remoteData = await withTimeout(fetchUserDataFromSupabase(profile.id), 5000, null);
-        if (remoteData) {
-          const mergedActive =
-            localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
-              ? localData.activeTripId
-              : remoteData.activeTripId;
-          setData({
-            ...remoteData,
-            activeTripId: mergedActive,
-          });
-        }
-      } catch {
-        // Keep local offline state when network or remote fetch fails
+      // 1. Update active session identity; clear previous user's in-memory data if switching accounts
+      setAuthError(null);
+      setSessionKind('authenticated');
+      setUser(profile);
+      if (!isSameUser) {
+        setData(createEmptyUserData());
       }
-    }
-  }, []);
+      stripAuthCallbackCodeFromUrl();
+
+      // 2. Load this user's own namespaced offline state
+      let localData = await withTimeout(
+        loadUserScopedData(profile.id),
+        2000,
+        createEmptyUserData()
+      );
+
+      // Preserve any pre-Supabase local-account trips created under the same email
+      if (isSupabaseConfigured && supabase && profile.email) {
+        try {
+          const emailHash = await sha256Hex(profile.email.trim().toLowerCase());
+          const legacyLocalId = `local-${emailHash.slice(0, 16)}`;
+          if (legacyLocalId !== profile.id) {
+            const legacyData = await withTimeout(
+              loadUserScopedData(legacyLocalId),
+              1500,
+              createEmptyUserData()
+            );
+            if (legacyData.trips.length > 0) {
+              const existingTripIds = new Set(localData.trips.map((t) => t.id));
+              const migratedTrips = legacyData.trips
+                .filter((t) => !existingTripIds.has(t.id))
+                .map((t) => ({ ...t, organizerId: profile.id }));
+              if (migratedTrips.length > 0) {
+                const migratedTripIds = new Set(migratedTrips.map((t) => t.id));
+                const migratedCats = legacyData.categories.filter((c) => migratedTripIds.has(c.tripId));
+                const migratedMembers = legacyData.members.filter((m) => migratedTripIds.has(m.tripId));
+                const migratedContribs = legacyData.contributions.filter((c) => migratedTripIds.has(c.tripId));
+                const migratedExpenses = legacyData.expenses.filter((e) => migratedTripIds.has(e.tripId));
+                const migratedSettlements = legacyData.settlements.filter((s) => migratedTripIds.has(s.tripId));
+                const migratedShares = legacyData.sharedReports.filter((r) => migratedTripIds.has(r.tripId));
+
+                localData = {
+                  ...localData,
+                  trips: [...localData.trips, ...migratedTrips],
+                  categories: [...localData.categories, ...migratedCats],
+                  members: [...localData.members, ...migratedMembers],
+                  contributions: [...localData.contributions, ...migratedContribs],
+                  expenses: [...localData.expenses, ...migratedExpenses],
+                  settlements: [...localData.settlements, ...migratedSettlements],
+                  sharedReports: [...localData.sharedReports, ...migratedShares],
+                  activeTripId: localData.activeTripId ?? legacyData.activeTripId ?? migratedTrips[0]?.id ?? null,
+                };
+
+                const nowIso = new Date().toISOString();
+                for (const t of migratedTrips) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'trip', operation: 'upsert', payload: t, createdAt: nowIso });
+                }
+                for (const c of migratedCats) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'category', operation: 'upsert', payload: c, createdAt: nowIso });
+                }
+                for (const m of migratedMembers) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'member', operation: 'upsert', payload: m, createdAt: nowIso });
+                }
+                for (const ct of migratedContribs) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'contribution', operation: 'upsert', payload: ct, createdAt: nowIso });
+                }
+                for (const ex of migratedExpenses) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'expense', operation: 'upsert', payload: ex, createdAt: nowIso });
+                }
+                for (const st of migratedSettlements) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'settlement', operation: 'upsert', payload: st, createdAt: nowIso });
+                }
+                for (const sh of migratedShares) {
+                  await enqueueSyncItem({ id: generateId('sync'), userId: profile.id, entityType: 'share', operation: 'upsert', payload: sh, createdAt: nowIso });
+                }
+
+                await saveUserScopedData(profile.id, localData);
+                await saveUserScopedData(legacyLocalId, createEmptyUserData());
+              }
+            }
+          }
+        } catch {
+          // Ignore legacy migration errors
+        }
+      }
+
+      setData(localData);
+
+      const queue = await withTimeout(getPendingSyncItems(profile.id), 1500, []);
+      setPendingSyncCount(queue.length);
+
+      // 3. Ensure profile exists in public.users, flush offline mutations, and fetch authoritative Supabase data
+      if (isSupabaseConfigured && supabase) {
+        try {
+          if (typeof navigator === 'undefined' || navigator.onLine) {
+            await withTimeout(
+              Promise.resolve(
+                supabase.from('users').upsert(
+                  {
+                    id: profile.id,
+                    email: profile.email,
+                    full_name: profile.fullName,
+                    avatar_url: profile.avatarUrl ?? null,
+                  },
+                  { onConflict: 'id' }
+                )
+              ),
+              2500,
+              null
+            );
+
+            if (queue.length > 0) {
+              await flushSyncQueueForUser(profile.id, { notify: false });
+            }
+          }
+
+          const remoteData = await withTimeout(fetchUserDataFromSupabase(profile.id), 5000, null);
+          const remainingAfterFlush = await withTimeout(getPendingSyncItems(profile.id), 1500, []);
+          setPendingSyncCount(remainingAfterFlush.length);
+
+          if (remoteData && (remoteData.trips.length > 0 || remainingAfterFlush.length === 0)) {
+            const mergedActive =
+              localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
+                ? localData.activeTripId
+                : remoteData.activeTripId;
+            setData({
+              ...remoteData,
+              activeTripId: mergedActive,
+            });
+          }
+        } catch {
+          // Keep local offline state when network or remote fetch fails
+        }
+      }
+    },
+    [flushSyncQueueForUser]
+  );
 
   const clearSignedOutState = useCallback(() => {
+    hydratedUserIdRef.current = null;
     setSessionKind('signed_out');
     setUser(null);
     setData(createEmptyUserData());
@@ -376,112 +827,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, [data, isReady, sessionKind, user]);
 
   const syncNow = useCallback(async () => {
-    if (!navigator.onLine || sessionKind !== 'authenticated' || !user) {
-      return;
-    }
-    const queue = await getPendingSyncItems(user.id);
-    if (queue.length === 0) return;
-
-    setIsSyncing(true);
-    try {
-      for (const item of queue) {
-        if (isSupabaseConfigured && supabase) {
-          try {
-            if (item.entityType === 'trip' && item.operation === 'upsert') {
-              const t = item.payload as Trip;
-              await supabase.from('trips').upsert({
-                id: t.id,
-                organizer_id: user.id,
-                name: t.name,
-                destination: t.destination,
-                start_date: t.startDate,
-                end_date: t.endDate,
-                description: t.description ?? null,
-                cover_image: t.coverImage ?? null,
-                estimated_budget_minor: t.estimatedBudgetMinor,
-                expected_contribution_minor: t.expectedContributionMinor,
-                currency: t.currency,
-                status: t.status,
-                archived: t.archived,
-                read_only: t.readOnly,
-              });
-            } else if (item.entityType === 'member' && item.operation === 'upsert') {
-              const m = item.payload as Member;
-              const baseRow = {
-                id: m.id,
-                trip_id: m.tripId,
-                full_name: m.fullName,
-                phone: m.phone ?? null,
-                expected_contribution_minor: m.expectedContributionMinor,
-                fund_minor: m.fundMinor ?? 0,
-                pay_mode: m.payMode ?? 'cash',
-                notes: m.notes ?? null,
-              };
-              const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
-              if (upsertErr) {
-                // Fallback if remote schema has not yet run 003_member_pay_mode.sql
-                const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
-                await supabase.from('members').upsert(withoutPayMode);
-              }
-            } else if (item.entityType === 'member' && item.operation === 'delete') {
-              const payload = item.payload as { id?: string };
-              if (payload?.id) {
-                await supabase.from('members').delete().eq('id', payload.id);
-              }
-            } else if (item.entityType === 'contribution' && item.operation === 'upsert') {
-              const c = item.payload as Contribution;
-              await supabase.from('contributions').upsert({
-                id: c.id,
-                trip_id: c.tripId,
-                member_id: c.memberId,
-                amount_minor: c.amountMinor,
-                payment_date: c.paymentDate,
-                payment_method: c.paymentMethod,
-                transaction_ref: c.transactionRef ?? null,
-                notes: c.notes ?? null,
-                screenshot_url: c.screenshotUrl ?? null,
-              });
-            } else if (item.entityType === 'expense' && item.operation === 'upsert') {
-              const e = item.payload as Expense;
-              await supabase.from('expenses').upsert({
-                id: e.id,
-                trip_id: e.tripId,
-                title: e.title,
-                amount_minor: e.amountMinor,
-                category_id: e.categoryId,
-                category_name: e.categoryName,
-                date_time: e.dateTime,
-                payment_method: e.paymentMethod,
-                payment_source: e.paymentSource,
-                paid_by_member_id: e.paidByMemberId ?? null,
-                notes: e.notes ?? null,
-                receipt_url: e.receiptUrl ?? null,
-                split_type: e.splitType,
-              });
-            }
-          } catch {
-            continue;
-          }
-        }
-        await removeSyncItem(item.id);
-      }
-
-      const remaining = await getPendingSyncItems(user.id);
-      setPendingSyncCount(remaining.length);
-      setData((prev) => ({
-        ...prev,
-        contributions: prev.contributions.map((c) => ({ ...c, syncStatus: 'synced' })),
-        expenses: prev.expenses.map((e) => ({ ...e, syncStatus: 'synced' })),
-      }));
-      pushToast({
-        title: 'Offline changes synced',
-        description: 'All pending records are up to date.',
-        variant: 'success',
-      });
-    } finally {
-      setIsSyncing(false);
-    }
-  }, [pushToast, sessionKind, user]);
+    if (sessionKind !== 'authenticated' || !user) return;
+    await flushSyncQueueForUser(user.id, { notify: true });
+  }, [flushSyncQueueForUser, sessionKind, user]);
 
   // Listen for browser online / offline events
   useEffect(() => {
@@ -497,6 +845,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
     };
   }, [syncNow]);
 
@@ -507,20 +856,27 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       payload: unknown
     ) => {
       if (sessionKind !== 'authenticated' || !user) return;
-      if (!navigator.onLine || (isSupabaseConfigured && supabase)) {
-        await enqueueSyncItem({
-          id: generateId('sync'),
-          userId: user.id,
-          entityType,
-          operation,
-          payload,
-          createdAt: new Date().toISOString(),
-        });
-        const queue = await getPendingSyncItems(user.id);
-        setPendingSyncCount(queue.length);
+      if (!isSupabaseConfigured || !supabase) return;
+
+      await enqueueSyncItem({
+        id: generateId('sync'),
+        userId: user.id,
+        entityType,
+        operation,
+        payload,
+        createdAt: new Date().toISOString(),
+      });
+      const queue = await getPendingSyncItems(user.id);
+      setPendingSyncCount(queue.length);
+
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = setTimeout(() => {
+          void flushSyncQueueForUser(user.id, { notify: false });
+        }, 300);
       }
     },
-    [sessionKind, user]
+    [flushSyncQueueForUser, sessionKind, user]
   );
 
   const appendLog = useCallback(
@@ -617,11 +973,19 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
 
   const signInWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
+    setAuthError(null);
     if (isSupabaseConfigured && supabase) {
-      clearSignedOutState();
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: window.location.origin },
+        options: {
+          redirectTo,
+          queryParams: {
+            prompt: 'select_account',
+            access_type: 'offline',
+          },
+        },
       });
       if (error) return { error: error.message };
       return {};
@@ -629,9 +993,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
     return {
       error:
-        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY). Use Email sign-in instead.',
+        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).',
     };
-  }, [clearSignedOutState]);
+  }, []);
 
   const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
     if (!email.trim()) return { error: 'Enter your email address first.' };
@@ -776,24 +1140,39 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         activeTripId: tripId,
       }));
       void queueMutation('trip', 'upsert', newTrip);
+      defaultCats.forEach((cat) => {
+        void queueMutation('category', 'upsert', cat);
+      });
       pushToast({ title: 'Trip created', description: newTrip.name, variant: 'success' });
       return newTrip;
     },
     [appendLog, pushToast, queueMutation, user?.id]
   );
 
-  const updateTrip = useCallback((tripId: string, updates: Partial<Trip>) => {
-    setData((prev) => ({
-      ...prev,
-      trips: prev.trips.map((t) =>
-        t.id === tripId ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t
-      ),
-    }));
-  }, []);
+  const updateTrip = useCallback(
+    (tripId: string, updates: Partial<Trip>) => {
+      const existing = data.trips.find((t) => t.id === tripId);
+      const updated = existing
+        ? { ...existing, ...updates, updatedAt: new Date().toISOString() }
+        : null;
+      setData((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripId ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t
+        ),
+      }));
+      if (updated) void queueMutation('trip', 'upsert', updated);
+    },
+    [data.trips, queueMutation]
+  );
 
   const setTripStatus = useCallback(
     (tripId: string, status: TripStatus) => {
       const readOnly = status === 'completed';
+      const existing = data.trips.find((t) => t.id === tripId);
+      const updated = existing
+        ? { ...existing, status, readOnly, updatedAt: new Date().toISOString() }
+        : null;
       const log = appendLog(
         tripId,
         'trip',
@@ -809,13 +1188,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ),
         activityLogs: [log, ...prev.activityLogs],
       }));
+      if (updated) void queueMutation('trip', 'upsert', updated);
       pushToast({
         title: status === 'completed' ? 'Trip marked completed' : 'Trip reopened',
         description: status === 'completed' ? 'Trip is now in read-only mode.' : 'Editing is enabled again.',
         variant: 'success',
       });
     },
-    [appendLog, pushToast]
+    [appendLog, data.trips, pushToast, queueMutation]
   );
 
   const duplicateTrip = useCallback(
@@ -849,10 +1229,13 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         members: [...prev.members, ...copyMembers],
         activeTripId: newTripId,
       }));
+      void queueMutation('trip', 'upsert', copyTrip);
+      copyCats.forEach((cat) => void queueMutation('category', 'upsert', cat));
+      copyMembers.forEach((m) => void queueMutation('member', 'upsert', m));
       pushToast({ title: 'Trip duplicated', description: copyTrip.name, variant: 'success' });
       return copyTrip;
     },
-    [data.categories, data.members, pushToast, user?.id, userTrips]
+    [data.categories, data.members, pushToast, queueMutation, user?.id, userTrips]
   );
 
   const deleteTrip = useCallback(
@@ -874,9 +1257,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             prev.activeTripId === tripId ? remainingTrips[0]?.id ?? null : prev.activeTripId,
         };
       });
+      void queueMutation('trip', 'delete', { id: tripId });
       pushToast({ title: 'Trip deleted' });
     },
-    [pushToast]
+    [pushToast, queueMutation]
   );
 
   // Categories
@@ -891,19 +1275,28 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         color,
       };
       setData((prev) => ({ ...prev, categories: [...prev.categories, cat] }));
+      void queueMutation('category', 'upsert', cat);
       return cat;
     },
-    []
+    [queueMutation]
   );
 
-  const updateCategoryBudget = useCallback((categoryId: string, budgetMinor: number) => {
-    setData((prev) => ({
-      ...prev,
-      categories: prev.categories.map((c) =>
-        c.id === categoryId ? { ...c, budgetMinor: Math.max(0, budgetMinor) } : c
-      ),
-    }));
-  }, []);
+  const updateCategoryBudget = useCallback(
+    (categoryId: string, budgetMinor: number) => {
+      const sanitized = Math.max(0, budgetMinor);
+      const existing = data.categories.find((c) => c.id === categoryId);
+      setData((prev) => ({
+        ...prev,
+        categories: prev.categories.map((c) =>
+          c.id === categoryId ? { ...c, budgetMinor: sanitized } : c
+        ),
+      }));
+      if (existing) {
+        void queueMutation('category', 'upsert', { ...existing, budgetMinor: sanitized });
+      }
+    },
+    [data.categories, queueMutation]
+  );
 
   // Members
   const addMember = useCallback(
@@ -1076,12 +1469,17 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [appendLog, data.members, pushToast, queueMutation]
   );
 
-  const updateContribution = useCallback((id: string, updates: Partial<Contribution>) => {
-    setData((prev) => ({
-      ...prev,
-      contributions: prev.contributions.map((c) => (c.id === id ? { ...c, ...updates } : c)),
-    }));
-  }, []);
+  const updateContribution = useCallback(
+    (id: string, updates: Partial<Contribution>) => {
+      const existing = data.contributions.find((c) => c.id === id);
+      setData((prev) => ({
+        ...prev,
+        contributions: prev.contributions.map((c) => (c.id === id ? { ...c, ...updates } : c)),
+      }));
+      if (existing) void queueMutation('contribution', 'upsert', { ...existing, ...updates });
+    },
+    [data.contributions, queueMutation]
+  );
 
   const deleteContribution = useCallback(
     (id: string) => {
@@ -1091,6 +1489,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...prev,
         contributions: prev.contributions.filter((c) => c.id !== id),
       }));
+      void queueMutation('contribution', 'delete', { id });
       pushToast({
         title: 'Contribution deleted',
         undoAction: () => {
@@ -1098,10 +1497,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             ...prev,
             contributions: [removed, ...prev.contributions],
           }));
+          void queueMutation('contribution', 'upsert', removed);
         },
       });
     },
-    [data.contributions, pushToast]
+    [data.contributions, pushToast, queueMutation]
   );
 
   // Expenses
@@ -1154,14 +1554,22 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [appendLog, data.members, pushToast, queueMutation]
   );
 
-  const updateExpense = useCallback((id: string, updates: Partial<Expense>) => {
-    setData((prev) => ({
-      ...prev,
-      expenses: prev.expenses.map((e) =>
-        e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
-      ),
-    }));
-  }, []);
+  const updateExpense = useCallback(
+    (id: string, updates: Partial<Expense>) => {
+      const existing = data.expenses.find((e) => e.id === id);
+      const updated = existing
+        ? { ...existing, ...updates, updatedAt: new Date().toISOString() }
+        : null;
+      setData((prev) => ({
+        ...prev,
+        expenses: prev.expenses.map((e) =>
+          e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
+        ),
+      }));
+      if (updated) void queueMutation('expense', 'upsert', updated);
+    },
+    [data.expenses, queueMutation]
+  );
 
   const duplicateExpense = useCallback(
     (id: string) => {
@@ -1173,18 +1581,19 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...src,
         id: newId,
         title: `${src.title} (Copy)`,
-        splits: src.splits.map((s, idx) => ({
+        splits: src.splits.map((s) => ({
           ...s,
-          id: `${newId}-split-${idx}`,
+          id: generateId('split'),
           expenseId: newId,
         })),
         createdAt: now,
         updatedAt: now,
       };
       setData((prev) => ({ ...prev, expenses: [copy, ...prev.expenses] }));
+      void queueMutation('expense', 'upsert', copy);
       pushToast({ title: 'Expense duplicated', variant: 'success' });
     },
-    [data.expenses, pushToast]
+    [data.expenses, pushToast, queueMutation]
   );
 
   const deleteExpense = useCallback(
@@ -1195,6 +1604,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...prev,
         expenses: prev.expenses.filter((e) => e.id !== id),
       }));
+      void queueMutation('expense', 'delete', { id });
       pushToast({
         title: `Deleted "${removed.title}"`,
         undoAction: () => {
@@ -1202,10 +1612,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             ...prev,
             expenses: [removed, ...prev.expenses],
           }));
+          void queueMutation('expense', 'upsert', removed);
         },
       });
     },
-    [data.expenses, pushToast]
+    [data.expenses, pushToast, queueMutation]
   );
 
   // Settlements
@@ -1228,32 +1639,50 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         settlements: [record, ...prev.settlements],
         activityLogs: [log, ...prev.activityLogs],
       }));
+      void queueMutation('settlement', 'upsert', record);
       pushToast({ title: 'Settlement updated', variant: 'success' });
     },
-    [appendLog, data.members, pushToast]
+    [appendLog, data.members, pushToast, queueMutation]
   );
 
-  const toggleSettlementStatus = useCallback((settlementId: string) => {
-    setData((prev) => ({
-      ...prev,
-      settlements: prev.settlements.map((s) =>
-        s.id === settlementId
-          ? {
-              ...s,
-              status: s.status === 'completed' ? 'pending' : 'completed',
-              completedAt: s.status === 'completed' ? undefined : new Date().toISOString(),
-            }
-          : s
-      ),
-    }));
-  }, []);
+  const toggleSettlementStatus = useCallback(
+    (settlementId: string) => {
+      const existing = data.settlements.find((s) => s.id === settlementId);
+      const updated = existing
+        ? {
+            ...existing,
+            status: (existing.status === 'completed' ? 'pending' : 'completed') as SettlementRecord['status'],
+            completedAt:
+              existing.status === 'completed' ? undefined : new Date().toISOString(),
+          }
+        : null;
+      setData((prev) => ({
+        ...prev,
+        settlements: prev.settlements.map((s) =>
+          s.id === settlementId
+            ? {
+                ...s,
+                status: s.status === 'completed' ? 'pending' : 'completed',
+                completedAt: s.status === 'completed' ? undefined : new Date().toISOString(),
+              }
+            : s
+        ),
+      }));
+      if (updated) void queueMutation('settlement', 'upsert', updated);
+    },
+    [data.settlements, queueMutation]
+  );
 
-  const deleteSettlement = useCallback((settlementId: string) => {
-    setData((prev) => ({
-      ...prev,
-      settlements: prev.settlements.filter((s) => s.id !== settlementId),
-    }));
-  }, []);
+  const deleteSettlement = useCallback(
+    (settlementId: string) => {
+      setData((prev) => ({
+        ...prev,
+        settlements: prev.settlements.filter((s) => s.id !== settlementId),
+      }));
+      void queueMutation('settlement', 'delete', { id: settlementId });
+    },
+    [queueMutation]
+  );
 
   // Shared reports
   const createShareLink = useCallback(
@@ -1281,34 +1710,43 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         sharedReports: [share, ...prev.sharedReports],
         activityLogs: [log, ...prev.activityLogs],
       }));
+      void queueMutation('share', 'upsert', share);
       return share;
     },
-    [appendLog]
+    [appendLog, queueMutation]
   );
 
   const revokeShareLink = useCallback(
     (shareId: string) => {
+      const existing = data.sharedReports.find((r) => r.id === shareId);
       setData((prev) => ({
         ...prev,
         sharedReports: prev.sharedReports.map((r) =>
           r.id === shareId ? { ...r, isRevoked: true } : r
         ),
       }));
+      if (existing) {
+        void queueMutation('share', 'upsert', { ...existing, isRevoked: true });
+      }
       pushToast({ title: 'Share link revoked' });
     },
-    [pushToast]
+    [data.sharedReports, pushToast, queueMutation]
   );
 
   const updateSharePrivacy = useCallback(
     (shareId: string, updates: { includePhoneNumbers?: boolean; includeScreenshots?: boolean }) => {
+      const existing = data.sharedReports.find((r) => r.id === shareId);
       setData((prev) => ({
         ...prev,
         sharedReports: prev.sharedReports.map((r) =>
           r.id === shareId ? { ...r, ...updates } : r
         ),
       }));
+      if (existing) {
+        void queueMutation('share', 'upsert', { ...existing, ...updates });
+      }
     },
-    []
+    [data.sharedReports, queueMutation]
   );
 
   const resolveSharedReport = useCallback(
@@ -1553,6 +1991,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     user,
     sessionKind,
     authMode: isSupabaseConfigured ? 'supabase' : 'local',
+    authError,
+    clearAuthError,
     signInWithEmail,
     signUpWithEmail,
     signInWithGoogle,
