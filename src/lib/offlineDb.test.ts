@@ -64,7 +64,7 @@ describe('Per-user storage isolation & contributions migration', () => {
     installLocalStorageMock();
   });
 
-  it('1. Brand-new Google account gets an empty state and purges legacy unscoped cache', async () => {
+  it('1. Brand-new email account gets an empty state and purges legacy unscoped cache', async () => {
     localStorage.setItem(
       'triple_ledger_backup',
       JSON.stringify({
@@ -77,14 +77,14 @@ describe('Per-user storage isolation & contributions migration', () => {
     await purgeLegacyGlobalState();
     expect(localStorage.getItem('triple_ledger_backup')).toBeNull();
 
-    const user1Data = await loadUserScopedData('google-user-1');
+    const user1Data = await loadUserScopedData('user-1');
     expect(user1Data.trips).toEqual([]);
     expect(user1Data.activeTripId).toBeNull();
   });
 
   it('2. Existing account restores its own trip across sign-out and sign-in', async () => {
-    const testTrip = makeTrip('trip-test-1', 'google-user-1', 'Test');
-    await saveUserScopedData('google-user-1', {
+    const testTrip = makeTrip('trip-test-1', 'user-1', 'Test');
+    await saveUserScopedData('user-1', {
       ...createEmptyUserData(),
       trips: [testTrip],
       activeTripId: testTrip.id,
@@ -93,43 +93,43 @@ describe('Per-user storage isolation & contributions migration', () => {
     saveLocalSessionUser(null);
     expect(loadLocalSessionUser()).toBeNull();
 
-    const restored = await loadUserScopedData('google-user-1');
+    const restored = await loadUserScopedData('user-1');
     expect(restored.trips.map((t) => t.name)).toEqual(['Test']);
     expect(restored.activeTripId).toBe('trip-test-1');
   });
 
-  it('3. Two different Google accounts in the same browser never see each other’s data', async () => {
-    const tripA = makeTrip('trip-a', 'google-user-a', 'Goa Trip');
-    const tripB = makeTrip('trip-b', 'google-user-b', 'Coorg Trip');
+  it('3. Two different accounts in the same browser never see each other’s data', async () => {
+    const tripA = makeTrip('trip-a', 'user-a', 'Goa Trip');
+    const tripB = makeTrip('trip-b', 'user-b', 'Coorg Trip');
 
-    await saveUserScopedData('google-user-a', {
+    await saveUserScopedData('user-a', {
       ...createEmptyUserData(),
       trips: [tripA],
       activeTripId: tripA.id,
     });
-    await saveUserScopedData('google-user-b', {
+    await saveUserScopedData('user-b', {
       ...createEmptyUserData(),
       trips: [tripB],
       activeTripId: tripB.id,
     });
 
-    const loadedA = await loadUserScopedData('google-user-a');
-    const loadedB = await loadUserScopedData('google-user-b');
+    const loadedA = await loadUserScopedData('user-a');
+    const loadedB = await loadUserScopedData('user-b');
 
     expect(loadedA.trips.map((t) => t.name)).toEqual(['Goa Trip']);
     expect(loadedB.trips.map((t) => t.name)).toEqual(['Coorg Trip']);
   });
 
   it('4. Sanitizer strips foreign trips and stale activeTripId', () => {
-    const ownTrip = makeTrip('trip-own', 'google-user-1', 'Own Trip');
-    const foreignTrip = makeTrip('trip-foreign', 'google-user-2', 'Foreign Trip');
+    const ownTrip = makeTrip('trip-own', 'user-1', 'Own Trip');
+    const foreignTrip = makeTrip('trip-foreign', 'user-2', 'Foreign Trip');
 
     const cleaned = sanitizeUserScopedData(
       {
         trips: [ownTrip, foreignTrip],
         activeTripId: 'trip-foreign',
       },
-      'google-user-1'
+      'user-1'
     );
 
     expect(cleaned.trips.map((t) => t.id)).toEqual(['trip-own']);
@@ -137,8 +137,8 @@ describe('Per-user storage isolation & contributions migration', () => {
   });
 
   it('5. Migrates legacy contributions once into member.fundMinor without deleting old contributions and preserves 0', async () => {
-    const ownTrip = makeTrip('trip-mig', 'google-user-1', 'Munnar');
-    await saveUserScopedData('google-user-1', {
+    const ownTrip = makeTrip('trip-mig', 'user-1', 'Munnar');
+    await saveUserScopedData('user-1', {
       ...createEmptyUserData(),
       trips: [ownTrip],
       members: [
@@ -180,25 +180,25 @@ describe('Per-user storage isolation & contributions migration', () => {
       activeTripId: 'trip-mig',
     });
 
-    const migrated = await loadUserScopedData('google-user-1');
+    const migrated = await loadUserScopedData('user-1');
     expect(migrated.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(250000);
     expect(migrated.members.find((m) => m.id === 'mem-2')?.fundMinor).toBe(0);
     expect(migrated.contributions).toHaveLength(2);
 
-    await saveUserScopedData('google-user-1', {
+    await saveUserScopedData('user-1', {
       ...migrated,
       members: migrated.members.map((m) =>
         m.id === 'mem-1' ? { ...m, fundMinor: 0 } : m
       ),
     });
 
-    const reloaded = await loadUserScopedData('google-user-1');
+    const reloaded = await loadUserScopedData('user-1');
     expect(reloaded.members.find((m) => m.id === 'mem-1')?.fundMinor).toBe(0);
   });
 
   it('6. Maps legacy UPI contributions to gpay and everything else to cash without deleting phone/notes/expected', async () => {
-    const ownTrip = makeTrip('trip-pay', 'google-user-1', 'Gokarna');
-    await saveUserScopedData('google-user-1', {
+    const ownTrip = makeTrip('trip-pay', 'user-1', 'Gokarna');
+    await saveUserScopedData('user-1', {
       ...createEmptyUserData(),
       trips: [ownTrip],
       members: [
@@ -252,7 +252,7 @@ describe('Per-user storage isolation & contributions migration', () => {
       activeTripId: 'trip-pay',
     });
 
-    const loaded = await loadUserScopedData('google-user-1');
+    const loaded = await loadUserScopedData('user-1');
     const kiran = loaded.members.find((m) => m.id === 'mem-upi');
     const meera = loaded.members.find((m) => m.id === 'mem-card');
     const sita = loaded.members.find((m) => m.id === 'mem-none');

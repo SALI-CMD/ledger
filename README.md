@@ -63,11 +63,10 @@ A mobile-first, offline-capable trip fund and expense management web application
 ## Supabase Setup & Database Migrations
 
 1. Create a new project in [Supabase](https://supabase.com).
-2. Open the **SQL Editor** in your Supabase Dashboard and run the migration files in order:
-   - [`supabase/migrations/001_initial_schema.sql`](supabase/migrations/001_initial_schema.sql)
-   - [`supabase/migrations/002_member_fund.sql`](supabase/migrations/002_member_fund.sql)
-3. **Authentication Providers**:
-   - In Supabase Dashboard → **Authentication → Providers**, enable **Email** and **Google** (add your Site URL and Redirect URLs such as `http://localhost:5173` and your production domain).
+2. Open the **SQL Editor** in your Supabase Dashboard and run [`supabase/setup_all.sql`](supabase/setup_all.sql).
+3. **Authentication (Email & Password)**:
+   - In Supabase Dashboard → **Authentication → Providers**, keep **Email** enabled and toggle **Confirm email** ON.
+   - Under **Authentication → URL Configuration**, set **Site URL** to `https://ledger-delta-sable.vercel.app` and add Redirect URLs `https://ledger-delta-sable.vercel.app/**` and `http://localhost:5173/**`.
 
 ---
 

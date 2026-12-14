@@ -156,7 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_expense_splits_expense ON public.expense_splits(e
 CREATE INDEX IF NOT EXISTS idx_settlements_trip ON public.settlements(trip_id);
 CREATE INDEX IF NOT EXISTS idx_shared_reports_token ON public.shared_reports(share_token);
 
--- Auto-create & sync user profile (supports Google OAuth full_name, name, avatar_url, picture)
+-- Auto-create & sync user profile on signup (populates full_name and optional avatar_url)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql

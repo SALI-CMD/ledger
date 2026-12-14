@@ -57,11 +57,18 @@ interface TripLedgerContextValue {
   sessionKind: SessionKind;
   authMode: 'supabase' | 'local';
   authError: string | null;
+  isPasswordRecovery: boolean;
   clearAuthError: () => void;
-  signInWithEmail: (email: string, password: string) => Promise<{ error?: string }>;
-  signUpWithEmail: (email: string, password: string, fullName: string) => Promise<{ error?: string }>;
-  signInWithGoogle: () => Promise<{ error?: string }>;
+  signInWithEmail: (email: string, password: string) => Promise<{ error?: string; unverifiedEmail?: boolean }>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    fullName: string
+  ) => Promise<{ error?: string; requiresEmailVerification?: boolean }>;
+  resendVerificationEmail: (email: string) => Promise<{ error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ error?: string }>;
+  completePasswordReset: (newPassword: string) => Promise<{ error?: string }>;
+  cancelPasswordReset: () => Promise<void>;
   updateProfile: (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => Promise<void>;
   signOut: () => Promise<void>;
 
@@ -171,20 +178,28 @@ function mapSupabaseUser(u: {
   };
 }
 
-function consumeOAuthUrlParams(): string | null {
-  if (typeof window === 'undefined') return null;
+function consumeAuthUrlParams(): { error: string | null; isRecovery: boolean; isEmailVerified: boolean } {
+  if (typeof window === 'undefined') {
+    return { error: null, isRecovery: false, isEmailVerified: false };
+  }
   try {
     const url = new URL(window.location.href);
     const searchErr = url.searchParams.get('error');
     const searchDesc = url.searchParams.get('error_description');
+    const searchType = url.searchParams.get('type');
 
     const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
     const hashParams = new URLSearchParams(rawHash);
     const hashErr = hashParams.get('error');
     const hashDesc = hashParams.get('error_description');
+    const hashType = hashParams.get('type');
 
-    const oauthErr = searchErr || hashErr;
-    const oauthDesc = searchDesc || hashDesc;
+    const authType = searchType || hashType;
+    const isRecovery = authType === 'recovery';
+    const isEmailVerified = authType === 'signup' || authType === 'email';
+
+    const urlErr = searchErr || hashErr;
+    const urlDesc = searchDesc || hashDesc;
 
     let changed = false;
     for (const key of ['error', 'error_code', 'error_description']) {
@@ -205,16 +220,13 @@ function consumeOAuthUrlParams(): string | null {
       window.history.replaceState({}, '', cleanUrl);
     }
 
-    if (!oauthErr) return null;
-    if (
-      oauthErr === 'access_denied' ||
-      (oauthDesc && /cancel|denied/i.test(oauthDesc))
-    ) {
-      return 'Google sign-in was cancelled. You can try again anytime.';
-    }
-    return oauthDesc || 'Google sign-in could not be completed. Please try again.';
+    if (!urlErr) return { error: null, isRecovery, isEmailVerified };
+    const message =
+      urlDesc ||
+      'Your verification or password reset link is invalid or expired. Please request a new one.';
+    return { error: message, isRecovery: false, isEmailVerified: false };
   } catch {
-    return null;
+    return { error: null, isRecovery: false, isEmailVerified: false };
   }
 }
 
@@ -222,12 +234,15 @@ function stripAuthCallbackCodeFromUrl(): void {
   if (typeof window === 'undefined') return;
   try {
     const url = new URL(window.location.href);
-    const hasCode = url.searchParams.has('code');
-    const hasAccessHash =
-      url.hash.includes('access_token=') || url.hash.includes('refresh_token=');
-    if (!hasCode && !hasAccessHash) return;
+    const hasAuthParams =
+      url.searchParams.has('code') ||
+      url.searchParams.has('type') ||
+      url.hash.includes('access_token=') ||
+      url.hash.includes('refresh_token=');
+    if (!hasAuthParams) return;
     url.searchParams.delete('code');
     url.searchParams.delete('state');
+    url.searchParams.delete('type');
     const nextSearch = url.searchParams.toString();
     window.history.replaceState(
       {},
@@ -280,9 +295,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const initialAuthUrl = useMemo(() => consumeAuthUrlParams(), []);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(() => consumeOAuthUrlParams());
+  const [authError, setAuthError] = useState<string | null>(initialAuthUrl.error);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(initialAuthUrl.isRecovery);
+  const emailVerifiedNoticeShownRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
@@ -795,11 +813,33 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       try {
         const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
           if (!mounted) return;
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsPasswordRecovery(true);
+            if (session?.user) {
+              setSessionKind('authenticated');
+              setUser(mapSupabaseUser(session.user));
+              stripAuthCallbackCodeFromUrl();
+            }
+            return;
+          }
           if (event === 'SIGNED_OUT' || !session?.user) {
+            setIsPasswordRecovery(false);
             clearSignedOutState();
             return;
           }
           if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+            if (
+              initialAuthUrl.isEmailVerified &&
+              event === 'SIGNED_IN' &&
+              !emailVerifiedNoticeShownRef.current
+            ) {
+              emailVerifiedNoticeShownRef.current = true;
+              pushToast({
+                title: 'Email verified',
+                description: 'Your account is now active.',
+                variant: 'success',
+              });
+            }
             void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
           }
         });
@@ -814,7 +854,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       clearTimeout(failSafeTimer);
       unsubscribe?.();
     };
-  }, [clearSignedOutState, hydrateAuthenticatedUser]);
+  }, [clearSignedOutState, hydrateAuthenticatedUser, initialAuthUrl.isEmailVerified, pushToast]);
 
   // Persist authenticated users' data into their own user-namespaced storage
   useEffect(() => {
@@ -898,7 +938,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
 
   const signInWithEmail = useCallback(
-    async (email: string, password: string): Promise<{ error?: string }> => {
+    async (
+      email: string,
+      password: string
+    ): Promise<{ error?: string; unverifiedEmail?: boolean }> => {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail || !password) {
         return { error: 'Please enter both email and password.' };
@@ -909,8 +952,17 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           email: normalizedEmail,
           password,
         });
-        if (error) return { error: error.message };
+        if (error) {
+          if (/email not confirmed/i.test(error.message)) {
+            return {
+              error: 'Please verify your email address before signing in. Check your inbox or resend the link below.',
+              unverifiedEmail: true,
+            };
+          }
+          return { error: error.message };
+        }
         if (authRes.user) {
+          setIsPasswordRecovery(false);
           await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
         }
         return {};
@@ -936,18 +988,51 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
 
   const signUpWithEmail = useCallback(
-    async (email: string, password: string, fullName: string): Promise<{ error?: string }> => {
+    async (
+      email: string,
+      password: string,
+      fullName: string
+    ): Promise<{ error?: string; requiresEmailVerification?: boolean }> => {
       const normalizedEmail = email.trim().toLowerCase();
-      if (!normalizedEmail || password.length < 6 || !fullName.trim()) {
-        return { error: 'Enter your name, valid email, and a password of at least 6 characters.' };
+      if (!fullName.trim()) {
+        return { error: 'Please enter your full name.' };
       }
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { error: 'Please enter a valid email address.' };
+      }
+      if (password.length < 6) {
+        return { error: 'Password must be at least 6 characters.' };
+      }
+
       if (isSupabaseConfigured && supabase) {
+        const redirectTo =
+          typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
         const { data: authRes, error } = await supabase.auth.signUp({
           email: normalizedEmail,
           password,
-          options: { data: { full_name: fullName.trim() } },
+          options: {
+            data: { full_name: fullName.trim() },
+            emailRedirectTo: redirectTo,
+          },
         });
         if (error) return { error: error.message };
+
+        // Detect existing registered email when Supabase obscures enumeration (empty identities)
+        if (
+          authRes.user &&
+          Array.isArray(authRes.user.identities) &&
+          authRes.user.identities.length === 0
+        ) {
+          return {
+            error: 'An account with this email already exists. Please Sign In or reset your password.',
+          };
+        }
+
+        // Email confirmation required when session is null
+        if (!authRes.session) {
+          return { requiresEmailVerification: true };
+        }
+
         if (authRes.user) {
           await hydrateAuthenticatedUser({
             ...mapSupabaseUser(authRes.user),
@@ -972,42 +1057,73 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [hydrateAuthenticatedUser]
   );
 
-  const signInWithGoogle = useCallback(async (): Promise<{ error?: string }> => {
-    setAuthError(null);
+  const resendVerificationEmail = useCallback(async (email: string): Promise<{ error?: string }> => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return { error: 'Enter your email address first.' };
     if (isSupabaseConfigured && supabase) {
       const redirectTo =
-        typeof window !== 'undefined' ? `${window.location.origin}/` : undefined;
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo,
-          queryParams: {
-            prompt: 'select_account',
-            access_type: 'offline',
-          },
-        },
-      });
-      if (error) return { error: error.message };
-      return {};
-    }
-
-    return {
-      error:
-        'Google sign-in is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).',
-    };
-  }, []);
-
-  const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
-    if (!email.trim()) return { error: 'Enter your email address first.' };
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin,
+        typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: normalizedEmail,
+        options: { emailRedirectTo: redirectTo },
       });
       if (error) return { error: error.message };
       return {};
     }
     return {};
   }, []);
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return { error: 'Enter your email address first.' };
+    if (isSupabaseConfigured && supabase) {
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/?type=recovery` : undefined;
+      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        redirectTo,
+      });
+      if (error) return { error: error.message };
+      return {};
+    }
+    return { error: 'Password reset requires Supabase connection.' };
+  }, []);
+
+  const completePasswordReset = useCallback(
+    async (newPassword: string): Promise<{ error?: string }> => {
+      if (newPassword.length < 6) {
+        return { error: 'Password must be at least 6 characters.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return { error: 'Supabase is not configured.' };
+      }
+      const { data: updateRes, error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) return { error: error.message };
+      setIsPasswordRecovery(false);
+      stripAuthCallbackCodeFromUrl();
+      if (updateRes.user) {
+        await hydrateAuthenticatedUser(mapSupabaseUser(updateRes.user));
+      }
+      pushToast({
+        title: 'Password updated',
+        description: 'You are now signed in with your new password.',
+        variant: 'success',
+      });
+      return {};
+    },
+    [hydrateAuthenticatedUser, pushToast]
+  );
+
+  const cancelPasswordReset = useCallback(async () => {
+    setIsPasswordRecovery(false);
+    stripAuthCallbackCodeFromUrl();
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut();
+    }
+    clearSignedOutState();
+  }, [clearSignedOutState]);
 
   const updateProfile = useCallback(
     async (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => {
@@ -1992,11 +2108,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     sessionKind,
     authMode: isSupabaseConfigured ? 'supabase' : 'local',
     authError,
+    isPasswordRecovery,
     clearAuthError,
     signInWithEmail,
     signUpWithEmail,
-    signInWithGoogle,
+    resendVerificationEmail,
     sendPasswordReset,
+    completePasswordReset,
+    cancelPasswordReset,
     updateProfile,
     signOut,
     trips: userTrips,

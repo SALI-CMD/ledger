@@ -1,5 +1,17 @@
 import { useState } from 'react';
-import { ArrowRight, Eye, EyeOff, Link2, Lock, Mail, Moon, Sun, User, Wallet } from 'lucide-react';
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
+  Lock,
+  Mail,
+  Moon,
+  Sun,
+  User,
+  Wallet,
+} from 'lucide-react';
 import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -8,74 +20,120 @@ import { useTripLedger } from '@/context/TripLedgerContext';
 
 type AuthTab = 'login' | 'signup' | 'forgot';
 
-function GoogleGIcon() {
-  return (
-    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        fill="#4285F4"
-        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-      />
-      <path
-        fill="#34A853"
-        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-      />
-      <path
-        fill="#FBBC05"
-        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-      />
-      <path
-        fill="#EA4335"
-        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-      />
-    </svg>
-  );
-}
-
 export function AuthScreen() {
   const {
     signInWithEmail,
     signUpWithEmail,
-    signInWithGoogle,
+    resendVerificationEmail,
     sendPasswordReset,
+    completePasswordReset,
+    cancelPasswordReset,
+    isPasswordRecovery,
     authError,
     clearAuthError,
     theme,
     toggleTheme,
-    authMode,
   } = useTripLedger();
 
   const [tab, setTab] = useState<AuthTab>('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [googleLoading, setGoogleLoading] = useState(false);
 
   const visibleError = error || authError;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const resetMessages = () => {
     setError(null);
     clearAuthError();
     setInfo(null);
+    setUnverifiedEmail(false);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    resetMessages();
+
+    if (isPasswordRecovery) {
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+      setLoading(true);
+      try {
+        const res = await completePasswordReset(password);
+        if (res.error) setError(res.error);
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (tab === 'signup') {
+      if (!fullName.trim()) {
+        setError('Please enter your full name.');
+        return;
+      }
+      if (password.length < 6) {
+        setError('Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       if (tab === 'login') {
         const res = await signInWithEmail(email, password);
-        if (res.error) setError(res.error);
+        if (res.error) {
+          setError(res.error);
+          if (res.unverifiedEmail) setUnverifiedEmail(true);
+        }
       } else if (tab === 'signup') {
         const res = await signUpWithEmail(email, password, fullName);
-        if (res.error) setError(res.error);
-        else if (authMode === 'supabase') {
-          setInfo('Check your inbox to confirm your email if required.');
+        if (res.error) {
+          setError(res.error);
+        } else if (res.requiresEmailVerification) {
+          setPassword('');
+          setConfirmPassword('');
+          setTab('login');
+          setInfo(
+            'Account created! Check your inbox and click the verification link, then sign in below.'
+          );
         }
       } else {
         const res = await sendPasswordReset(email);
         if (res.error) setError(res.error);
-        else setInfo('Password reset link sent. Check your inbox.');
+        else setInfo('Password reset link sent. Check your inbox (and spam folder).');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    setError(null);
+    setInfo(null);
+    setLoading(true);
+    try {
+      const res = await resendVerificationEmail(email);
+      if (res.error) setError(res.error);
+      else {
+        setUnverifiedEmail(false);
+        setInfo('Verification email sent. Check your inbox and click the link to activate your account.');
       }
     } finally {
       setLoading(false);
@@ -115,55 +173,73 @@ export function AuthScreen() {
 
         <Card className="border-[var(--border)] shadow-md">
           <CardContent className="p-5 sm:p-6 space-y-5">
-            {/* Tabs */}
-            <div className="grid grid-cols-2 rounded-xl bg-[var(--muted)] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('login');
-                  setError(null);
-                  clearAuthError();
-                  setInfo(null);
-                }}
-                className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
-                  tab === 'login'
-                    ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
-                    : 'text-[var(--muted-foreground)]'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setTab('signup');
-                  setError(null);
-                  clearAuthError();
-                  setInfo(null);
-                }}
-                className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
-                  tab === 'signup'
-                    ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
-                    : 'text-[var(--muted-foreground)]'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            {visibleError && (
-              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-                {visibleError}
+            {isPasswordRecovery ? (
+              <div className="space-y-1 text-center">
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
+                  <KeyRound className="h-5 w-5" />
+                </div>
+                <h2 className="font-display text-lg font-bold">Set New Password</h2>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Choose a strong new password for your TripLedger account.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 rounded-xl bg-[var(--muted)] p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('login');
+                    resetMessages();
+                  }}
+                  className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
+                    tab === 'login' || tab === 'forgot'
+                      ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                      : 'text-[var(--muted-foreground)]'
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('signup');
+                    resetMessages();
+                  }}
+                  className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
+                    tab === 'signup'
+                      ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                      : 'text-[var(--muted-foreground)]'
+                  }`}
+                >
+                  Create Account
+                </button>
               </div>
             )}
+
+            {visibleError && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300 space-y-2">
+                <p>{visibleError}</p>
+                {unverifiedEmail && email.trim() && (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void handleResendVerification()}
+                    className="font-bold underline hover:opacity-80 cursor-pointer"
+                  >
+                    Resend verification email
+                  </button>
+                )}
+              </div>
+            )}
+
             {info && (
               <div className="rounded-xl border border-[#DCEFE5] bg-[#DCEFE5]/60 px-3.5 py-2.5 text-xs font-medium text-[#134E3D] dark:border-[#193229] dark:bg-[#193229] dark:text-[#BCE3D1]">
                 {info}
               </div>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {tab === 'signup' && (
+            <form noValidate onSubmit={handleSubmit} className="space-y-4">
+              {!isPasswordRecovery && tab === 'signup' && (
                 <div>
                   <Label htmlFor="auth-name">Full Name</Label>
                   <div className="relative">
@@ -175,42 +251,44 @@ export function AuthScreen() {
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       className="pl-10"
+                      autoComplete="name"
                       required
                     />
                   </div>
                 </div>
               )}
 
-              <div>
-                <Label htmlFor="auth-email">Email Address</Label>
-                <div className="relative">
-                  <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
-                  <Input
-                    id="auth-email"
-                    type="email"
-                    placeholder="name@example.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="pl-10"
-                    autoComplete="email"
-                    required
-                  />
+              {!isPasswordRecovery && (
+                <div>
+                  <Label htmlFor="auth-email">Email Address</Label>
+                  <div className="relative">
+                    <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
+                    <Input
+                      id="auth-email"
+                      type="email"
+                      placeholder="name@example.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="pl-10"
+                      autoComplete="email"
+                      required
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {tab !== 'forgot' && (
+              {(isPasswordRecovery || tab !== 'forgot') && (
                 <div>
                   <div className="flex items-center justify-between mb-1.5">
                     <Label htmlFor="auth-password" className="mb-0">
-                      Password
+                      {isPasswordRecovery ? 'New Password' : 'Password'}
                     </Label>
-                    {tab === 'login' && (
+                    {!isPasswordRecovery && tab === 'login' && (
                       <button
                         type="button"
                         onClick={() => {
                           setTab('forgot');
-                          setError(null);
-                          setInfo(null);
+                          resetMessages();
                         }}
                         className="text-xs font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
                       >
@@ -223,11 +301,19 @@ export function AuthScreen() {
                     <Input
                       id="auth-password"
                       type={showPassword ? 'text' : 'password'}
-                      placeholder="Enter your password"
+                      placeholder={
+                        tab === 'signup' || isPasswordRecovery
+                          ? 'Minimum 6 characters'
+                          : 'Enter your password'
+                      }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       className="pl-10 pr-11"
-                      autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
+                      autoComplete={
+                        tab === 'login' && !isPasswordRecovery
+                          ? 'current-password'
+                          : 'new-password'
+                      }
                       required
                     />
                     <button
@@ -247,66 +333,96 @@ export function AuthScreen() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full" size="lg" disabled={loading || googleLoading}>
-                {tab === 'login'
-                  ? loading ? 'Signing in...' : 'Sign In'
-                  : tab === 'signup'
-                    ? loading ? 'Creating account...' : 'Create Account'
-                    : loading ? 'Sending...' : 'Send Reset Link'}
+              {(isPasswordRecovery || tab === 'signup') && (
+                <div>
+                  <Label htmlFor="auth-confirm-password">
+                    {isPasswordRecovery ? 'Confirm New Password' : 'Confirm Password'}
+                  </Label>
+                  <div className="relative">
+                    <Lock className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
+                    <Input
+                      id="auth-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      placeholder="Re-enter password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="pl-10 pr-11"
+                      autoComplete="new-password"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      aria-label={
+                        showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                      }
+                      title={
+                        showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
+                      }
+                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <Button type="submit" className="w-full" size="lg" disabled={loading}>
+                {isPasswordRecovery
+                  ? loading
+                    ? 'Updating...'
+                    : 'Update Password'
+                  : tab === 'login'
+                    ? loading
+                      ? 'Signing in...'
+                      : 'Sign In'
+                    : tab === 'signup'
+                      ? loading
+                        ? 'Creating account...'
+                        : 'Create Account'
+                      : loading
+                        ? 'Sending...'
+                        : 'Send Reset Link'}
                 <ArrowRight className="h-4 w-4" />
               </Button>
 
-              {tab === 'forgot' && (
+              {isPasswordRecovery && (
                 <button
                   type="button"
-                  onClick={() => setTab('login')}
-                  className="w-full text-center text-xs font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                  onClick={() => void cancelPasswordReset()}
+                  className="w-full min-h-[40px] text-center text-xs font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                >
+                  Cancel and return to Sign In
+                </button>
+              )}
+
+              {!isPasswordRecovery && tab === 'forgot' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('login');
+                    resetMessages();
+                  }}
+                  className="w-full min-h-[40px] text-center text-xs font-semibold text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
                 >
                   Back to Sign In
                 </button>
               )}
             </form>
 
-            <div className="relative flex items-center py-1">
-              <div className="flex-grow border-t border-[var(--border)]" />
-              <span className="mx-3 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
-                Or continue with
-              </span>
-              <div className="flex-grow border-t border-[var(--border)]" />
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5">
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full"
-                disabled={loading || googleLoading}
-                onClick={async () => {
-                  setError(null);
-                  clearAuthError();
-                  setInfo(null);
-                  setGoogleLoading(true);
-                  try {
-                    const res = await signInWithGoogle();
-                    if (res.error) {
-                      setError(res.error);
-                      setGoogleLoading(false);
-                    }
-                  } catch {
-                    setError('Could not start Google sign-in. Please try again.');
-                    setGoogleLoading(false);
-                  }
-                }}
-              >
-                <GoogleGIcon />
-                {googleLoading ? 'Opening Google...' : 'Continue with Google'}
-              </Button>
-              <InstallAppButton
-                variant="outline"
-                label="Install App"
-                className="w-full border-[#134E3D]/35 text-[#134E3D] hover:bg-[#DCEFE5]/60 dark:border-[#2D8A6B]/50 dark:text-[#6EE7B7]"
-              />
-            </div>
+            {!isPasswordRecovery && (
+              <div className="pt-1">
+                <InstallAppButton
+                  variant="outline"
+                  label="Install App"
+                  className="w-full border-[#134E3D]/35 text-[#134E3D] hover:bg-[#DCEFE5]/60 dark:border-[#2D8A6B]/50 dark:text-[#6EE7B7]"
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
 
