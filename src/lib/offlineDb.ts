@@ -41,9 +41,12 @@ const LEGACY_BACKUP_KEY = 'triple_ledger_backup';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
-function getDb() {
+function getDb(): Promise<IDBPDatabase> {
+  if (typeof indexedDB === 'undefined' || indexedDB === null) {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
   if (!dbPromise) {
-    dbPromise = openDB(DB_NAME, DB_VERSION, {
+    const openPromise = openDB(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('state')) {
           db.createObjectStore('state');
@@ -52,6 +55,16 @@ function getDb() {
           db.createObjectStore('syncQueue', { keyPath: 'id' });
         }
       },
+    });
+
+    // Guard against iOS Safari / WKWebView indexedDB.open() hanging indefinitely
+    const timeoutPromise = new Promise<IDBPDatabase>((_, reject) => {
+      setTimeout(() => reject(new Error('IndexedDB open timeout')), 1500);
+    });
+
+    dbPromise = Promise.race([openPromise, timeoutPromise]).catch((err) => {
+      dbPromise = null;
+      throw err;
     });
   }
   return dbPromise;

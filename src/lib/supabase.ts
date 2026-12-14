@@ -10,12 +10,46 @@ export const isSupabaseConfigured = Boolean(
     !supabaseAnonKey.includes('your-supabase-anon-key')
 );
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseAnonKey!, {
+const memoryFallbackStorage = new Map<string, string>();
+
+const safeAuthStorage = {
+  getItem(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return memoryFallbackStorage.get(key) ?? null;
+    }
+  },
+  setItem(key: string, value: string): void {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      memoryFallbackStorage.set(key, value);
+    }
+  },
+  removeItem(key: string): void {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      memoryFallbackStorage.delete(key);
+    }
+  },
+};
+
+function initSupabase(): SupabaseClient | null {
+  if (!isSupabaseConfigured) return null;
+  try {
+    return createClient(supabaseUrl!, supabaseAnonKey!, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true,
+        storage: typeof window !== 'undefined' ? safeAuthStorage : undefined,
       },
-    })
-  : null;
+    });
+  } catch {
+    return null;
+  }
+}
+
+export const supabase: SupabaseClient | null = initSupabase();

@@ -166,6 +166,39 @@ function mapSupabaseUser(u: {
   };
 }
 
+function safeGetLocalStorage(key: string): string | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeSetLocalStorage(key: string, value: string): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(key, value);
+    }
+  } catch {
+    // Ignore storage access errors in strict iOS WebViews / Private Browsing
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    promise
+      .then((val) => {
+        clearTimeout(timer);
+        resolve(val);
+      })
+      .catch(() => {
+        clearTimeout(timer);
+        resolve(fallback);
+      });
+  });
+}
+
 export function TripLedgerProvider({ children }: { children: React.ReactNode }) {
   const [sessionKind, setSessionKind] = useState<SessionKind>('signed_out');
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -179,8 +212,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
-    if (localStorage.getItem('triple_ledger_theme_manual') === 'true') {
-      const saved = localStorage.getItem('triple_ledger_theme');
+    if (safeGetLocalStorage('triple_ledger_theme_manual') === 'true') {
+      const saved = safeGetLocalStorage('triple_ledger_theme');
       if (saved === 'dark' || saved === 'light') return saved;
     }
     return 'light';
@@ -209,11 +242,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     } else {
       root.classList.remove('dark');
     }
-    localStorage.setItem('triple_ledger_theme', theme);
+    safeSetLocalStorage('triple_ledger_theme', theme);
   }, [theme]);
 
   const toggleTheme = useCallback(() => {
-    localStorage.setItem('triple_ledger_theme_manual', 'true');
+    safeSetLocalStorage('triple_ledger_theme_manual', 'true');
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   }, []);
 
@@ -229,24 +262,32 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     setData(createEmptyUserData());
 
     // 2. Load this user's own namespaced offline state
-    const localData = await loadUserScopedData(profile.id);
+    const localData = await withTimeout(
+      loadUserScopedData(profile.id),
+      2000,
+      createEmptyUserData()
+    );
     setData(localData);
 
-    const queue = await getPendingSyncItems(profile.id);
+    const queue = await withTimeout(getPendingSyncItems(profile.id), 1500, []);
     setPendingSyncCount(queue.length);
 
     // 3. If Supabase is configured, fetch authoritative trips owned by this user
     if (isSupabaseConfigured && supabase) {
-      const remoteData = await fetchUserDataFromSupabase(profile.id);
-      if (remoteData) {
-        const mergedActive =
-          localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
-            ? localData.activeTripId
-            : remoteData.activeTripId;
-        setData({
-          ...remoteData,
-          activeTripId: mergedActive,
-        });
+      try {
+        const remoteData = await withTimeout(fetchUserDataFromSupabase(profile.id), 5000, null);
+        if (remoteData) {
+          const mergedActive =
+            localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
+              ? localData.activeTripId
+              : remoteData.activeTripId;
+          setData({
+            ...remoteData,
+            activeTripId: mergedActive,
+          });
+        }
+      } catch {
+        // Keep local offline state when network or remote fetch fails
       }
     }
   }, []);
@@ -262,45 +303,64 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   // Initial load: purge legacy unscoped storage, then restore active user session
   useEffect(() => {
     let mounted = true;
-    (async () => {
-      await purgeLegacyGlobalState();
-      if (!mounted) return;
-
-      if (isSupabaseConfigured && supabase) {
-        const { data: sessionRes } = await supabase.auth.getSession();
-        if (sessionRes.session?.user && mounted) {
-          await hydrateAuthenticatedUser(mapSupabaseUser(sessionRes.session.user));
-        } else if (mounted) {
-          clearSignedOutState();
-        }
-      } else {
-        const localUser = loadLocalSessionUser();
-        if (localUser && mounted) {
-          await hydrateAuthenticatedUser(localUser);
-        } else if (mounted) {
-          clearSignedOutState();
-        }
-      }
+    const failSafeTimer = setTimeout(() => {
       if (mounted) setIsReady(true);
+    }, 3500);
+
+    (async () => {
+      try {
+        await withTimeout(purgeLegacyGlobalState(), 1500, undefined);
+        if (!mounted) return;
+
+        if (isSupabaseConfigured && supabase) {
+          const sessionRes = await withTimeout(
+            supabase.auth.getSession(),
+            2500,
+            { data: { session: null }, error: null }
+          );
+          if (sessionRes.data.session?.user && mounted) {
+            await hydrateAuthenticatedUser(mapSupabaseUser(sessionRes.data.session.user));
+          } else if (mounted) {
+            clearSignedOutState();
+          }
+        } else {
+          const localUser = loadLocalSessionUser();
+          if (localUser && mounted) {
+            await hydrateAuthenticatedUser(localUser);
+          } else if (mounted) {
+            clearSignedOutState();
+          }
+        }
+      } catch {
+        if (mounted) clearSignedOutState();
+      } finally {
+        clearTimeout(failSafeTimer);
+        if (mounted) setIsReady(true);
+      }
     })();
 
     let unsubscribe: (() => void) | undefined;
     if (isSupabaseConfigured && supabase) {
-      const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-        if (!mounted) return;
-        if (event === 'SIGNED_OUT' || !session?.user) {
-          clearSignedOutState();
-          return;
-        }
-        if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
-          void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
-        }
-      });
-      unsubscribe = () => listener.subscription.unsubscribe();
+      try {
+        const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+          if (!mounted) return;
+          if (event === 'SIGNED_OUT' || !session?.user) {
+            clearSignedOutState();
+            return;
+          }
+          if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+            void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
+          }
+        });
+        unsubscribe = () => listener.subscription.unsubscribe();
+      } catch {
+        // Ignore listener failure in locked-down iOS WebViews
+      }
     }
 
     return () => {
       mounted = false;
+      clearTimeout(failSafeTimer);
       unsubscribe?.();
     };
   }, [clearSignedOutState, hydrateAuthenticatedUser]);

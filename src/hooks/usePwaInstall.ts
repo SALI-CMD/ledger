@@ -16,42 +16,56 @@ function notifyListeners() {
 
 function checkIsStandalone(): boolean {
   if (typeof window === 'undefined') return false;
-  const nav = window.navigator as Navigator & { standalone?: boolean };
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    nav.standalone === true
-  );
+  try {
+    const nav = window.navigator as Navigator & { standalone?: boolean };
+    const matchesStandalone =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(display-mode: standalone)').matches;
+    return matchesStandalone || nav.standalone === true;
+  } catch {
+    return false;
+  }
 }
 
 function checkIsIos(): boolean {
   if (typeof window === 'undefined') return false;
-  const ua = window.navigator.userAgent;
-  const isAppleMobile = /iphone|ipad|ipod/i.test(ua);
-  const isIpadOs =
-    window.navigator.platform === 'MacIntel' && window.navigator.maxTouchPoints > 1;
-  return isAppleMobile || isIpadOs;
+  try {
+    const ua = window.navigator?.userAgent ?? '';
+    const isAppleMobile = /iphone|ipad|ipod/i.test(ua);
+    const isIpadOs =
+      window.navigator?.platform === 'MacIntel' && (window.navigator?.maxTouchPoints ?? 0) > 1;
+    return isAppleMobile || isIpadOs;
+  } catch {
+    return false;
+  }
 }
 
 if (typeof window !== 'undefined') {
-  installedState = checkIsStandalone();
-
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    savedPrompt = e as BeforeInstallPromptEvent;
-    notifyListeners();
-  });
-
-  window.addEventListener('appinstalled', () => {
-    savedPrompt = null;
-    installedState = true;
-    notifyListeners();
-  });
-
-  const mediaQuery = window.matchMedia('(display-mode: standalone)');
-  mediaQuery.addEventListener?.('change', () => {
+  try {
     installedState = checkIsStandalone();
-    notifyListeners();
-  });
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      savedPrompt = e as BeforeInstallPromptEvent;
+      notifyListeners();
+    });
+
+    window.addEventListener('appinstalled', () => {
+      savedPrompt = null;
+      installedState = true;
+      notifyListeners();
+    });
+
+    if (typeof window.matchMedia === 'function') {
+      const mediaQuery = window.matchMedia('(display-mode: standalone)');
+      mediaQuery?.addEventListener?.('change', () => {
+        installedState = checkIsStandalone();
+        notifyListeners();
+      });
+    }
+  } catch {
+    // Ignore restricted WebView environments on iOS
+  }
 }
 
 export function usePwaInstall() {
