@@ -64,8 +64,8 @@ A mobile-first, offline-capable trip fund and expense management web application
 
 1. Create a new project in [Supabase](https://supabase.com).
 2. Open the **SQL Editor** in your Supabase Dashboard and run [`supabase/setup_all.sql`](supabase/setup_all.sql).
-3. **Authentication (Email & Password)**:
-   - In Supabase Dashboard → **Authentication → Providers**, keep **Email** enabled and toggle **Confirm email** ON.
+3. **Phone Authentication (SMS OTP)**:
+   - In Supabase Dashboard → **Authentication → Providers**, enable **Phone** and connect an SMS provider (e.g., **Twilio** or **MSG91** for India DLT SMS).
    - Under **Authentication → URL Configuration**, set **Site URL** to `https://ledger-delta-sable.vercel.app` and add Redirect URLs `https://ledger-delta-sable.vercel.app/**` and `http://localhost:5173/**`.
 
 ---

@@ -18,7 +18,7 @@ import { TripLedgerProvider, useTripLedger } from '@/context/TripLedgerContext';
 import type { Expense, Member, Trip } from '@/types';
 
 function MainApp() {
-  const { isReady, user, isPasswordRecovery } = useTripLedger();
+  const { isReady, user, needsNameOnboarding } = useTripLedger();
 
   const [shareToken, setShareToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -78,7 +78,7 @@ function MainApp() {
     );
   }
 
-  if (!user || isPasswordRecovery) {
+  if (!user || needsNameOnboarding) {
     return (
       <>
         <AuthScreen />

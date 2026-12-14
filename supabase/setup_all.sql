@@ -7,13 +7,21 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- 1. Profiles / Users
 CREATE TABLE IF NOT EXISTS public.users (
   id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  email TEXT NOT NULL,
+  email TEXT DEFAULT '',
+  phone TEXT,
   full_name TEXT NOT NULL DEFAULT '',
   avatar_url TEXT,
   default_currency TEXT NOT NULL DEFAULT 'INR',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.users
+  ALTER COLUMN email DROP NOT NULL,
+  ALTER COLUMN email SET DEFAULT '';
+
+ALTER TABLE public.users
+  ADD COLUMN IF NOT EXISTS phone TEXT;
 
 -- 2. Trips
 CREATE TABLE IF NOT EXISTS public.trips (
@@ -156,21 +164,25 @@ CREATE INDEX IF NOT EXISTS idx_expense_splits_expense ON public.expense_splits(e
 CREATE INDEX IF NOT EXISTS idx_settlements_trip ON public.settlements(trip_id);
 CREATE INDEX IF NOT EXISTS idx_shared_reports_token ON public.shared_reports(share_token);
 
--- Auto-create & sync user profile on signup (populates full_name and optional avatar_url)
+-- Auto-create & sync user profile on signup (leaves phone user full_name empty until entered)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER SET search_path = public
 AS $$
 BEGIN
-  INSERT INTO public.users (id, email, full_name, avatar_url)
+  INSERT INTO public.users (id, email, phone, full_name, avatar_url)
   VALUES (
     NEW.id,
     COALESCE(NEW.email, ''),
+    NEW.phone,
     COALESCE(
       NEW.raw_user_meta_data->>'full_name',
       NEW.raw_user_meta_data->>'name',
-      split_part(COALESCE(NEW.email, 'Organizer'), '@', 1)
+      CASE
+        WHEN COALESCE(NEW.email, '') <> '' THEN split_part(NEW.email, '@', 1)
+        ELSE ''
+      END
     ),
     COALESCE(
       NEW.raw_user_meta_data->>'avatar_url',
@@ -178,7 +190,8 @@ BEGIN
     )
   )
   ON CONFLICT (id) DO UPDATE SET
-    email = EXCLUDED.email,
+    email = CASE WHEN EXCLUDED.email <> '' THEN EXCLUDED.email ELSE public.users.email END,
+    phone = COALESCE(EXCLUDED.phone, public.users.phone),
     full_name = CASE
       WHEN COALESCE(public.users.full_name, '') = '' THEN EXCLUDED.full_name
       ELSE public.users.full_name
@@ -194,14 +207,18 @@ CREATE TRIGGER on_auth_user_created
   AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
-INSERT INTO public.users (id, email, full_name, avatar_url)
+INSERT INTO public.users (id, email, phone, full_name, avatar_url)
 SELECT
   au.id,
   COALESCE(au.email, ''),
+  au.phone,
   COALESCE(
     au.raw_user_meta_data->>'full_name',
     au.raw_user_meta_data->>'name',
-    split_part(COALESCE(au.email, 'Organizer'), '@', 1)
+    CASE
+      WHEN COALESCE(au.email, '') <> '' THEN split_part(au.email, '@', 1)
+      ELSE ''
+    END
   ),
   COALESCE(
     au.raw_user_meta_data->>'avatar_url',

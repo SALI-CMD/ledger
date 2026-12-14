@@ -14,6 +14,7 @@ import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { SUPPORTED_CURRENCIES } from '@/lib/constants';
+import { formatPhoneForDisplay } from '@/lib/phoneAuth';
 
 export function ProfilePage() {
   const { canInstall } = usePwaInstall();
@@ -34,6 +35,7 @@ export function ProfilePage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [defaultCurrency, setDefaultCurrency] = useState(user?.defaultCurrency ?? 'INR');
+  const accountIdentifier = formatPhoneForDisplay(user?.phone) || user?.email || '';
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,9 +95,11 @@ export function ProfilePage() {
           )}
           <div className="min-w-0">
             <CardTitle>Account Profile</CardTitle>
-            <CardDescription title={user?.email} className="truncate">
-              {user?.email}
-            </CardDescription>
+            {accountIdentifier && (
+              <CardDescription title={accountIdentifier} className="truncate">
+                {accountIdentifier}
+              </CardDescription>
+            )}
           </div>
         </CardHeader>
         <CardContent>

@@ -15,6 +15,7 @@ export type SettlementStatus = 'settled' | 'refund_pending' | 'payment_due' | 'r
 export interface UserProfile {
   id: string;
   email: string;
+  phone?: string;
   fullName: string;
   avatarUrl?: string;
   defaultCurrency: string;

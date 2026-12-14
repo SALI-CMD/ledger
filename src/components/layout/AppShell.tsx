@@ -19,6 +19,7 @@ import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTripLedger } from '@/context/TripLedgerContext';
+import { formatPhoneForDisplay } from '@/lib/phoneAuth';
 import { cn } from '@/lib/utils';
 
 export type NavTab =
@@ -67,6 +68,7 @@ export function AppShell({
   const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   const initials = user?.fullName?.slice(0, 2).toUpperCase() || 'TL';
   const showAvatarImg = Boolean(user?.avatarUrl && !avatarFailed);
+  const accountIdentifier = formatPhoneForDisplay(user?.phone) || user?.email || '';
 
   // Streamlined 4-item navigation (+ Active Trip switcher = 5 sidebar controls)
   const desktopNavItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
@@ -96,12 +98,14 @@ export function AppShell({
         >
           <div className="px-3 py-2 border-b border-[var(--border)] mb-1">
             <p className="text-xs font-bold truncate">{user?.fullName}</p>
-            <p
-              title={user?.email}
-              className="text-[11px] text-[var(--muted-foreground)] break-all"
-            >
-              {user?.email}
-            </p>
+            {accountIdentifier && (
+              <p
+                title={accountIdentifier}
+                className="text-[11px] text-[var(--muted-foreground)] break-all"
+              >
+                {accountIdentifier}
+              </p>
+            )}
           </div>
           <DropdownMenu.Item
             onSelect={() => onSelectTab('profile')}
@@ -199,7 +203,7 @@ export function AppShell({
           {renderAvatarMenu(
             <button
               type="button"
-              title={user?.email}
+              title={accountIdentifier}
               className="w-full min-h-[44px] flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-[var(--muted)] transition-smooth cursor-pointer"
             >
               <div className="flex items-center gap-2.5 min-w-0">
@@ -218,9 +222,11 @@ export function AppShell({
                 </div>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold truncate">{user?.fullName}</p>
-                  <p className="text-[11px] text-[var(--muted-foreground)] truncate">
-                    {user?.email}
-                  </p>
+                  {accountIdentifier && (
+                    <p className="text-[11px] text-[var(--muted-foreground)] truncate">
+                      {accountIdentifier}
+                    </p>
+                  )}
                 </div>
               </div>
               <ChevronDown className="h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
@@ -299,7 +305,7 @@ export function AppShell({
                   <button
                     type="button"
                     aria-label="Account menu"
-                    title={user?.email}
+                    title={accountIdentifier}
                     className="flex h-11 w-11 items-center justify-center rounded-full cursor-pointer"
                   >
                     <span className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-full bg-[#134E3D] text-xs font-bold text-white">
