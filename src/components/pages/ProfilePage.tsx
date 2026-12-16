@@ -22,8 +22,6 @@ export function ProfilePage() {
   const { canInstall } = usePwaInstall();
   const {
     user,
-    isDemoMode,
-    exitDemo,
     updateProfile,
     changePassword,
     signOut,
@@ -179,8 +177,7 @@ export function ProfilePage() {
       </Card>
 
       {/* Change Password */}
-      {!isDemoMode && (
-        <Card>
+      <Card>
           <CardHeader>
             <div className="flex items-center gap-2">
               <KeyRound className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
@@ -243,7 +240,6 @@ export function ProfilePage() {
             </form>
           </CardContent>
         </Card>
-      )}
 
       {/* Offline Sync */}
       <Card>
@@ -312,17 +308,12 @@ export function ProfilePage() {
           <div>
             <p className="font-semibold text-sm">Session</p>
             <p className="text-xs text-[var(--muted-foreground)]">
-              {isDemoMode
-                ? 'Exit Demo mode to sign in or create your own account.'
-                : 'Sign out of your TripLedger organizer account on this device.'}
+              Sign out of your TripLedger organizer account on this device.
             </p>
           </div>
-          <Button
-            variant="destructiveOutline"
-            onClick={() => (isDemoMode ? exitDemo() : void signOut())}
-          >
+          <Button variant="destructiveOutline" onClick={() => void signOut()}>
             <LogOut className="h-4 w-4" />
-            {isDemoMode ? 'Exit Demo' : 'Sign out'}
+            Sign out
           </Button>
         </CardContent>
       </Card>

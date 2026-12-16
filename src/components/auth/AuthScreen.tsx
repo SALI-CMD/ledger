@@ -8,7 +8,6 @@ import {
   Lock,
   Mail,
   Moon,
-  Play,
   Sun,
   User,
   Wallet,
@@ -30,7 +29,6 @@ export function AuthScreen() {
     sendPasswordReset,
     completePasswordReset,
     cancelPasswordReset,
-    launchDemo,
     isPasswordRecovery,
     authError,
     clearAuthError,
@@ -180,31 +178,6 @@ export function AuthScreen() {
             Travel Together. Track Better.
           </p>
         </div>
-
-        {/* Instant Demo Card */}
-        {!isPasswordRecovery && (
-          <Card className="border-[#134E3D]/20 bg-[#DCEFE5]/70 dark:border-[#2D8A6B]/40 dark:bg-[#193229]/70">
-            <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <p className="font-display text-sm font-bold text-[#134E3D] dark:text-[#BCE3D1]">
-                  Explore Wayanad Trip sample
-                </p>
-                <p className="text-xs text-[#3B4842] dark:text-[#A8B9B1]">
-                  10 members · ₹25,000 pooled · live splits
-                </p>
-              </div>
-              <Button
-                type="button"
-                onClick={launchDemo}
-                size="sm"
-                className="shrink-0 min-h-[44px]"
-              >
-                <Play className="h-3.5 w-3.5" />
-                Launch Instant Demo
-              </Button>
-            </CardContent>
-          </Card>
-        )}
 
         <Card className="border-[var(--border)] shadow-md">
           <CardContent className="p-5 sm:p-6 space-y-5">

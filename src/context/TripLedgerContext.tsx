@@ -1,7 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
 import { calculateTripFinancials, buildEqualSplits, getMemberExpenseUsageCount } from '@/lib/calculations';
-import { createDemoDataset } from '@/lib/demoData';
 import {
   clearAllOfflineData,
   createEmptyUserData,
@@ -46,14 +45,13 @@ export interface ToastMessage {
   undoAction?: () => void;
 }
 
-export type SessionKind = 'signed_out' | 'authenticated' | 'demo';
+export type SessionKind = 'signed_out' | 'authenticated';
 
 interface TripLedgerContextValue {
   isReady: boolean;
   isOnline: boolean;
   pendingSyncCount: number;
   isSyncing: boolean;
-  isDemoMode: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
 
@@ -78,8 +76,6 @@ interface TripLedgerContextValue {
   completePasswordReset: (newPassword: string) => Promise<{ error?: string }>;
   cancelPasswordReset: () => Promise<void>;
   changePassword: (newPassword: string) => Promise<{ error?: string }>;
-  launchDemo: () => void;
-  exitDemo: () => void;
   updateProfile: (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => Promise<void>;
   signOut: () => Promise<void>;
 
@@ -165,18 +161,6 @@ interface TripLedgerContextValue {
 }
 
 const TripLedgerContext = createContext<TripLedgerContextValue | null>(null);
-
-const DEMO_USER_ID = 'demo-organizer';
-
-function createDemoProfile(): UserProfile {
-  return {
-    id: DEMO_USER_ID,
-    email: 'demo@tripledger.app',
-    fullName: 'Arjun Nair',
-    defaultCurrency: 'INR',
-    createdAt: new Date().toISOString(),
-  };
-}
 
 function mapSupabaseUser(u: {
   id: string;
@@ -651,7 +635,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
 
   /**
-   * Hydrates strictly the given real user's data after clearing any stale/demo state.
+   * Hydrates strictly the given real user's data after clearing any stale state.
    */
   const hydrateAuthenticatedUser = useCallback(
     async (profile: UserProfile) => {
@@ -698,7 +682,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         }
       }
 
-      // 1. Update active session identity; clear previous/demo in-memory data if switching accounts
+      // 1. Update active session identity; clear previous user's in-memory data if switching accounts
       setAuthError(null);
       setSessionKind('authenticated');
       setUser(resolvedProfile);
@@ -1062,7 +1046,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       if (!isSupabaseConfigured || !supabase) {
         return {
           error:
-            'Sign-in service is temporarily unavailable. Please try again shortly or explore the Demo.',
+            'Sign-in service is temporarily unavailable. Please try again shortly.',
         };
       }
 
@@ -1262,38 +1246,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     },
     [pushToast, sessionKind]
   );
-
-  const launchDemo = useCallback(() => {
-    const demoProfile = createDemoProfile();
-    const demo = createDemoDataset(demoProfile.id);
-    hydratedUserIdRef.current = null;
-    setAuthError(null);
-    setIsPasswordRecovery(false);
-    setSessionKind('demo');
-    setUser(demoProfile);
-    setData({
-      trips: [demo.trip],
-      categories: demo.categories,
-      members: demo.members,
-      contributions: demo.contributions,
-      expenses: demo.expenses,
-      settlements: demo.settlements,
-      sharedReports: demo.sharedReports,
-      activityLogs: demo.activityLogs,
-      activeTripId: demo.trip.id,
-      lastUpdatedAt: new Date().toISOString(),
-    });
-    setPendingSyncCount(0);
-    pushToast({
-      title: 'Demo mode active',
-      description: 'Exploring sample Wayanad Trip (changes are not saved to any account).',
-      variant: 'success',
-    });
-  }, [pushToast]);
-
-  const exitDemo = useCallback(() => {
-    clearSignedOutState();
-  }, [clearSignedOutState]);
 
   const updateProfile = useCallback(
     async (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => {
@@ -2273,7 +2225,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     isOnline,
     pendingSyncCount,
     isSyncing,
-    isDemoMode: sessionKind === 'demo',
     theme,
     toggleTheme,
     user,
@@ -2288,8 +2239,6 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     completePasswordReset,
     cancelPasswordReset,
     changePassword,
-    launchDemo,
-    exitDemo,
     updateProfile,
     signOut,
     trips: userTrips,
