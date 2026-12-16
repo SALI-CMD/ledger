@@ -19,7 +19,6 @@ import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { formatPhoneForDisplay } from '@/lib/phoneAuth';
 import { cn } from '@/lib/utils';
 
 export type NavTab =
@@ -68,7 +67,7 @@ export function AppShell({
   const themeLabel = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   const initials = user?.fullName?.slice(0, 2).toUpperCase() || 'TL';
   const showAvatarImg = Boolean(user?.avatarUrl && !avatarFailed);
-  const accountIdentifier = formatPhoneForDisplay(user?.phone) || user?.email || '';
+  const accountIdentifier = user?.email || '';
 
   // Streamlined 4-item navigation (+ Active Trip switcher = 5 sidebar controls)
   const desktopNavItems: { id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [

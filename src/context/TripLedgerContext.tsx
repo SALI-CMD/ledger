@@ -1,12 +1,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
 import { calculateTripFinancials, buildEqualSplits, getMemberExpenseUsageCount } from '@/lib/calculations';
+import { createDemoDataset } from '@/lib/demoData';
 import {
   clearAllOfflineData,
   createEmptyUserData,
   enqueueSyncItem,
   getPendingSyncItems,
-  loadLocalSessionUser,
   loadUserScopedData,
   purgeLegacyGlobalState,
   removeSyncItem,
@@ -16,8 +16,11 @@ import {
   type OfflineSyncItem,
   type UserScopedData,
 } from '@/lib/offlineDb';
-import { checkOtpRateLimit, recordOtpSend } from '@/lib/phoneAuth';
-import { isSupabaseConfigured, supabase } from '@/lib/supabase';
+import {
+  isSupabaseConfigured,
+  setRememberMePreference,
+  supabase,
+} from '@/lib/supabase';
 import { fetchUserDataFromSupabase } from '@/lib/supabaseSync';
 import { generateId, sha256Hex } from '@/lib/utils';
 import type {
@@ -43,29 +46,40 @@ export interface ToastMessage {
   undoAction?: () => void;
 }
 
-export type SessionKind = 'signed_out' | 'authenticated';
+export type SessionKind = 'signed_out' | 'authenticated' | 'demo';
 
 interface TripLedgerContextValue {
   isReady: boolean;
   isOnline: boolean;
   pendingSyncCount: number;
   isSyncing: boolean;
+  isDemoMode: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
 
   // Auth
   user: UserProfile | null;
   sessionKind: SessionKind;
-  authMode: 'supabase' | 'local';
   authError: string | null;
-  needsNameOnboarding: boolean;
+  isPasswordRecovery: boolean;
   clearAuthError: () => void;
-  sendPhoneOtp: (e164Phone: string) => Promise<{ error?: string; retryAfterSec?: number }>;
-  verifyPhoneOtp: (
-    e164Phone: string,
-    token: string
-  ) => Promise<{ error?: string; needsName?: boolean }>;
-  completePhoneOnboarding: (fullName: string) => Promise<{ error?: string }>;
+  signInWithEmail: (
+    email: string,
+    password: string,
+    rememberMe?: boolean
+  ) => Promise<{ error?: string; unverifiedEmail?: boolean }>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    fullName: string
+  ) => Promise<{ error?: string; requiresEmailVerification?: boolean }>;
+  resendVerificationEmail: (email: string) => Promise<{ error?: string }>;
+  sendPasswordReset: (email: string) => Promise<{ error?: string }>;
+  completePasswordReset: (newPassword: string) => Promise<{ error?: string }>;
+  cancelPasswordReset: () => Promise<void>;
+  changePassword: (newPassword: string) => Promise<{ error?: string }>;
+  launchDemo: () => void;
+  exitDemo: () => void;
   updateProfile: (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => Promise<void>;
   signOut: () => Promise<void>;
 
@@ -152,10 +166,21 @@ interface TripLedgerContextValue {
 
 const TripLedgerContext = createContext<TripLedgerContextValue | null>(null);
 
+const DEMO_USER_ID = 'demo-organizer';
+
+function createDemoProfile(): UserProfile {
+  return {
+    id: DEMO_USER_ID,
+    email: 'demo@tripledger.app',
+    fullName: 'Arjun Nair',
+    defaultCurrency: 'INR',
+    createdAt: new Date().toISOString(),
+  };
+}
+
 function mapSupabaseUser(u: {
   id: string;
   email?: string;
-  phone?: string;
   user_metadata?: Record<string, unknown>;
   created_at: string;
 }): UserProfile {
@@ -166,11 +191,10 @@ function mapSupabaseUser(u: {
     (u.user_metadata?.full_name as string | undefined)?.trim() ||
     (u.user_metadata?.name as string | undefined)?.trim() ||
     '';
-  const fallbackEmailName = u.email ? u.email.split('@')[0] : '';
+  const fallbackEmailName = u.email ? u.email.split('@')[0] : 'Organizer';
   return {
     id: u.id,
     email: u.email ?? '',
-    phone: u.phone || (u.user_metadata?.phone as string | undefined) || undefined,
     fullName: metaName || fallbackEmailName,
     avatarUrl: rawAvatar,
     defaultCurrency: 'INR',
@@ -178,17 +202,25 @@ function mapSupabaseUser(u: {
   };
 }
 
-function consumeAuthUrlError(): string | null {
-  if (typeof window === 'undefined') return null;
+function consumeAuthUrlParams(): { error: string | null; isRecovery: boolean; isEmailVerified: boolean } {
+  if (typeof window === 'undefined') {
+    return { error: null, isRecovery: false, isEmailVerified: false };
+  }
   try {
     const url = new URL(window.location.href);
     const searchErr = url.searchParams.get('error');
     const searchDesc = url.searchParams.get('error_description');
+    const searchType = url.searchParams.get('type');
 
     const rawHash = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
     const hashParams = new URLSearchParams(rawHash);
     const hashErr = hashParams.get('error');
     const hashDesc = hashParams.get('error_description');
+    const hashType = hashParams.get('type');
+
+    const authType = searchType || hashType;
+    const isRecovery = authType === 'recovery';
+    const isEmailVerified = authType === 'signup' || authType === 'email';
 
     const urlErr = searchErr || hashErr;
     const urlDesc = searchDesc || hashDesc;
@@ -212,10 +244,37 @@ function consumeAuthUrlError(): string | null {
       window.history.replaceState({}, '', cleanUrl);
     }
 
-    if (!urlErr) return null;
-    return urlDesc || 'Authentication could not be completed. Please try again.';
+    if (!urlErr) return { error: null, isRecovery, isEmailVerified };
+    const message =
+      urlDesc ||
+      'Your verification or password reset link has expired or is invalid. Please request a new one.';
+    return { error: message, isRecovery: false, isEmailVerified: false };
   } catch {
-    return null;
+    return { error: null, isRecovery: false, isEmailVerified: false };
+  }
+}
+
+function stripAuthCallbackCodeFromUrl(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    const hasAuthParams =
+      url.searchParams.has('code') ||
+      url.searchParams.has('type') ||
+      url.hash.includes('access_token=') ||
+      url.hash.includes('refresh_token=');
+    if (!hasAuthParams) return;
+    url.searchParams.delete('code');
+    url.searchParams.delete('state');
+    url.searchParams.delete('type');
+    const nextSearch = url.searchParams.toString();
+    window.history.replaceState(
+      {},
+      '',
+      `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}`
+    );
+  } catch {
+    // ignore URL cleanup error
   }
 }
 
@@ -260,10 +319,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const initialAuthUrl = useMemo(() => consumeAuthUrlParams(), []);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(() => consumeAuthUrlError());
-  const [needsNameOnboarding, setNeedsNameOnboarding] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(initialAuthUrl.error);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(initialAuthUrl.isRecovery);
+  const emailVerifiedNoticeShownRef = useRef(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     if (typeof window === 'undefined') return 'light';
@@ -278,6 +339,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const syncInFlightRef = useRef(false);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
+  const lastRemoteRefreshRef = useRef(0);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -320,6 +382,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     expense: 5,
     settlement: 6,
     share: 7,
+    activity: 8,
   };
 
   const flushSyncQueueForUser = useCallback(
@@ -542,6 +605,18 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 expires_at: r.expiresAt ?? null,
               });
               syncErr = error;
+            } else if (item.entityType === 'activity' && item.operation === 'upsert') {
+              const log = item.payload as ActivityLog;
+              const { error } = await supabase.from('activity_logs').upsert({
+                id: log.id,
+                trip_id: log.tripId,
+                actor_name: log.actorName,
+                action: log.action,
+                entity_type: log.entityType,
+                summary: log.summary,
+                created_at: log.createdAt,
+              });
+              syncErr = error;
             }
           } catch {
             continue;
@@ -576,19 +651,19 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
 
   /**
-   * Hydrates strictly the given real user's data after clearing any stale/previous state.
+   * Hydrates strictly the given real user's data after clearing any stale/demo state.
    */
   const hydrateAuthenticatedUser = useCallback(
-    async (profile: UserProfile): Promise<{ needsName: boolean }> => {
-      if (!profile.id) return { needsName: false };
+    async (profile: UserProfile) => {
+      if (!profile.id) return;
 
       const isSameUser = hydratedUserIdRef.current === profile.id;
       hydratedUserIdRef.current = profile.id;
 
       let resolvedProfile = { ...profile };
 
-      // Check existing public.users profile in Supabase if metadata full_name is empty
-      if (isSupabaseConfigured && supabase && !resolvedProfile.fullName.trim()) {
+      // Check existing public.users profile in Supabase for custom display name & default currency
+      if (isSupabaseConfigured && supabase) {
         try {
           if (typeof navigator === 'undefined' || navigator.onLine) {
             const remoteUser = await withTimeout<{
@@ -605,12 +680,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               2000,
               null
             );
-            const remoteName = remoteUser?.full_name?.trim();
-            if (remoteName) {
+            if (remoteUser?.full_name?.trim()) {
               resolvedProfile = {
                 ...resolvedProfile,
-                fullName: remoteName,
-                defaultCurrency: remoteUser?.default_currency || resolvedProfile.defaultCurrency,
+                fullName: remoteUser.full_name.trim(),
+              };
+            }
+            if (remoteUser?.default_currency) {
+              resolvedProfile = {
+                ...resolvedProfile,
+                defaultCurrency: remoteUser.default_currency,
               };
             }
           }
@@ -619,16 +698,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         }
       }
 
-      const missingName = !resolvedProfile.fullName.trim();
-      setNeedsNameOnboarding(missingName);
-
-      // 1. Update active session identity; clear previous user's in-memory data if switching accounts
+      // 1. Update active session identity; clear previous/demo in-memory data if switching accounts
       setAuthError(null);
       setSessionKind('authenticated');
       setUser(resolvedProfile);
       if (!isSameUser) {
         setData(createEmptyUserData());
       }
+      stripAuthCallbackCodeFromUrl();
 
       // 2. Load this user's own namespaced offline state
       let localData = await withTimeout(
@@ -637,12 +714,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createEmptyUserData()
       );
 
-      // Preserve any pre-Supabase local-account trips created under the same email/phone
-      if (isSupabaseConfigured && supabase && (resolvedProfile.email || resolvedProfile.phone)) {
+      // Preserve any legacy pre-Supabase local trips created under the same email
+      if (isSupabaseConfigured && supabase && resolvedProfile.email) {
         try {
-          const identityKey = (resolvedProfile.email || resolvedProfile.phone || '').trim().toLowerCase();
-          const idHash = await sha256Hex(identityKey);
-          const legacyLocalId = `local-${idHash.slice(0, 16)}`;
+          const emailHash = await sha256Hex(resolvedProfile.email.trim().toLowerCase());
+          const legacyLocalId = `local-${emailHash.slice(0, 16)}`;
           if (legacyLocalId !== resolvedProfile.id) {
             const legacyData = await withTimeout(
               loadUserScopedData(legacyLocalId),
@@ -717,33 +793,21 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       if (isSupabaseConfigured && supabase) {
         try {
           if (typeof navigator === 'undefined' || navigator.onLine) {
-            const profilePayload: Record<string, unknown> = {
-              id: resolvedProfile.id,
-              email: resolvedProfile.email,
-              phone: resolvedProfile.phone ?? null,
-              avatar_url: resolvedProfile.avatarUrl ?? null,
-            };
-            if (resolvedProfile.fullName.trim()) {
-              profilePayload.full_name = resolvedProfile.fullName.trim();
-            }
-            const { error: userUpsertErr } = await withTimeout(
+            await withTimeout(
               Promise.resolve(
-                supabase.from('users').upsert(profilePayload, { onConflict: 'id' })
+                supabase.from('users').upsert(
+                  {
+                    id: resolvedProfile.id,
+                    email: resolvedProfile.email,
+                    full_name: resolvedProfile.fullName,
+                    avatar_url: resolvedProfile.avatarUrl ?? null,
+                  },
+                  { onConflict: 'id' }
+                )
               ),
               2500,
-              { error: null } as unknown as { error: unknown }
+              null
             );
-            if (userUpsertErr) {
-              // Fallback if remote table hasn't added phone column yet
-              const { phone: _ignored, ...withoutPhone } = profilePayload;
-              await withTimeout(
-                Promise.resolve(
-                  supabase.from('users').upsert(withoutPhone, { onConflict: 'id' })
-                ),
-                2000,
-                null
-              );
-            }
 
             if (queue.length > 0) {
               await flushSyncQueueForUser(resolvedProfile.id, { notify: false });
@@ -764,19 +828,17 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               activeTripId: mergedActive,
             });
           }
+          lastRemoteRefreshRef.current = Date.now();
         } catch {
           // Keep local offline state when network or remote fetch fails
         }
       }
-
-      return { needsName: missingName };
     },
     [flushSyncQueueForUser]
   );
 
   const clearSignedOutState = useCallback(() => {
     hydratedUserIdRef.current = null;
-    setNeedsNameOnboarding(false);
     setSessionKind('signed_out');
     setUser(null);
     setData(createEmptyUserData());
@@ -808,12 +870,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             clearSignedOutState();
           }
         } else {
-          const localUser = loadLocalSessionUser();
-          if (localUser && mounted) {
-            await hydrateAuthenticatedUser(localUser);
-          } else if (mounted) {
-            clearSignedOutState();
-          }
+          if (mounted) clearSignedOutState();
         }
       } catch {
         if (mounted) clearSignedOutState();
@@ -828,11 +885,33 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       try {
         const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
           if (!mounted) return;
+          if (event === 'PASSWORD_RECOVERY') {
+            setIsPasswordRecovery(true);
+            if (session?.user) {
+              setSessionKind('authenticated');
+              setUser(mapSupabaseUser(session.user));
+              stripAuthCallbackCodeFromUrl();
+            }
+            return;
+          }
           if (event === 'SIGNED_OUT' || !session?.user) {
+            setIsPasswordRecovery(false);
             clearSignedOutState();
             return;
           }
           if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+            if (
+              initialAuthUrl.isEmailVerified &&
+              event === 'SIGNED_IN' &&
+              !emailVerifiedNoticeShownRef.current
+            ) {
+              emailVerifiedNoticeShownRef.current = true;
+              pushToast({
+                title: 'Email verified',
+                description: 'Your account is active. Welcome to TripLedger!',
+                variant: 'success',
+              });
+            }
             void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
           }
         });
@@ -847,7 +926,39 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       clearTimeout(failSafeTimer);
       unsubscribe?.();
     };
-  }, [clearSignedOutState, hydrateAuthenticatedUser]);
+  }, [clearSignedOutState, hydrateAuthenticatedUser, initialAuthUrl.isEmailVerified, pushToast]);
+
+  // Cross-device background refresh when returning to the app window
+  useEffect(() => {
+    if (sessionKind !== 'authenticated' || !user || !isSupabaseConfigured || !supabase) {
+      return;
+    }
+    const refreshOnResume = async () => {
+      if (document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastRemoteRefreshRef.current < 15_000) return;
+      lastRemoteRefreshRef.current = now;
+      await flushSyncQueueForUser(user.id, { notify: false });
+      const remoteData = await withTimeout(fetchUserDataFromSupabase(user.id), 4500, null);
+      const remaining = await withTimeout(getPendingSyncItems(user.id), 1500, []);
+      if (remoteData && (remoteData.trips.length > 0 || remaining.length === 0)) {
+        setData((prev) => ({
+          ...remoteData,
+          activeTripId:
+            prev.activeTripId && remoteData.trips.some((t) => t.id === prev.activeTripId)
+              ? prev.activeTripId
+              : remoteData.activeTripId,
+        }));
+      }
+    };
+    window.addEventListener('focus', refreshOnResume);
+    document.addEventListener('visibilitychange', refreshOnResume);
+    return () => {
+      window.removeEventListener('focus', refreshOnResume);
+      document.removeEventListener('visibilitychange', refreshOnResume);
+    };
+  }, [flushSyncQueueForUser, sessionKind, user]);
 
   // Persist authenticated users' data into their own user-namespaced storage
   useEffect(() => {
@@ -918,156 +1029,281 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       entityType: ActivityLog['entityType'],
       action: string,
       summary: string
-    ): ActivityLog => ({
-      id: generateId('act'),
-      tripId,
-      actorName: user?.fullName ?? 'Organizer',
-      action,
-      entityType,
-      summary,
-      createdAt: new Date().toISOString(),
-    }),
-    [user?.fullName]
+    ): ActivityLog => {
+      const entry: ActivityLog = {
+        id: generateId('act'),
+        tripId,
+        actorName: user?.fullName ?? 'Organizer',
+        action,
+        entityType,
+        summary,
+        createdAt: new Date().toISOString(),
+      };
+      void queueMutation('activity', 'upsert', entry);
+      return entry;
+    },
+    [queueMutation, user?.fullName]
   );
 
-  const sendPhoneOtp = useCallback(
-    async (e164Phone: string): Promise<{ error?: string; retryAfterSec?: number }> => {
+  const signInWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      rememberMe = true
+    ): Promise<{ error?: string; unverifiedEmail?: boolean }> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { error: 'Please enter a valid email address.' };
+      }
+      if (!password) {
+        return { error: 'Please enter your password.' };
+      }
+
       if (!isSupabaseConfigured || !supabase) {
         return {
           error:
-            'Supabase Phone Auth is not configured on this deployment (missing VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY).',
+            'Sign-in service is temporarily unavailable. Please try again shortly or explore the Demo.',
         };
       }
 
-      const guard = checkOtpRateLimit(e164Phone);
-      if (!guard.allowed) {
-        return { error: guard.message, retryAfterSec: guard.retryAfterSec };
-      }
+      setRememberMePreference(rememberMe);
 
-      const { error } = await supabase.auth.signInWithOtp({
-        phone: e164Phone,
-        options: { shouldCreateUser: true },
+      const { data: authRes, error } = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
       });
 
       if (error) {
-        const msg = error.message || '';
-        if (/rate limit|too many|over_sms_send/i.test(msg)) {
-          return {
-            error: 'Too many OTP requests right now. Please wait 60 seconds and try again.',
-            retryAfterSec: 60,
-          };
-        }
-        if (/phone provider|unsupported|sms_provider|twilio|msg91/i.test(msg)) {
+        if (/email not confirmed/i.test(error.message)) {
           return {
             error:
-              'SMS provider is not configured in Supabase yet. Enable Phone Auth and connect an SMS provider (e.g., Twilio or MSG91) in Supabase Dashboard.',
+              'Please verify your email address before signing in. Check your inbox or click Resend below.',
+            unverifiedEmail: true,
           };
         }
-        return { error: msg || 'Could not send OTP. Please try again.' };
-      }
-
-      recordOtpSend(e164Phone);
-      return {};
-    },
-    []
-  );
-
-  const verifyPhoneOtp = useCallback(
-    async (
-      e164Phone: string,
-      token: string
-    ): Promise<{ error?: string; needsName?: boolean }> => {
-      if (!isSupabaseConfigured || !supabase) {
-        return { error: 'Supabase Phone Auth is not configured on this deployment.' };
-      }
-      const cleanToken = token.replace(/\D/g, '');
-      if (cleanToken.length !== 6) {
-        return { error: 'Enter the 6-digit OTP sent to your phone.' };
-      }
-
-      const { data: authRes, error } = await supabase.auth.verifyOtp({
-        phone: e164Phone,
-        token: cleanToken,
-        type: 'sms',
-      });
-
-      if (error) {
-        const msg = error.message || '';
-        if (/expired|invalid|token/i.test(msg)) {
-          return {
-            error: 'Invalid or expired OTP. Check the 6-digit code or tap Resend OTP.',
-          };
+        if (/invalid login credentials/i.test(error.message)) {
+          return { error: 'Incorrect email or password. Please check and try again.' };
         }
-        return { error: msg };
+        return { error: error.message };
       }
 
       if (authRes.user) {
-        const res = await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
-        return { needsName: res.needsName };
+        setIsPasswordRecovery(false);
+        await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
       }
       return {};
     },
     [hydrateAuthenticatedUser]
   );
 
-  const completePhoneOnboarding = useCallback(
-    async (fullName: string): Promise<{ error?: string }> => {
-      const trimmed = fullName.trim();
-      if (trimmed.length < 2) {
-        return { error: 'Enter your full name (at least 2 characters).' };
+  const signUpWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      fullName: string
+    ): Promise<{ error?: string; requiresEmailVerification?: boolean }> => {
+      const normalizedEmail = email.trim().toLowerCase();
+      if (fullName.trim().length < 2) {
+        return { error: 'Please enter your full name.' };
       }
-      if (!isSupabaseConfigured || !supabase || !user) {
-        return { error: 'Please verify your mobile number first.' };
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return { error: 'Please enter a valid email address.' };
+      }
+      if (password.length < 6) {
+        return { error: 'Password must be at least 6 characters.' };
       }
 
-      const { error: metaErr } = await supabase.auth.updateUser({
-        data: { full_name: trimmed },
-      });
-      if (metaErr) {
-        return { error: metaErr.message };
+      if (!isSupabaseConfigured || !supabase) {
+        return {
+          error:
+            'Account creation is temporarily unavailable. Please try again shortly.',
+        };
       }
 
-      const { error: tableErr } = await supabase.from('users').upsert(
-        {
-          id: user.id,
-          email: user.email ?? '',
-          phone: user.phone ?? null,
-          full_name: trimmed,
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
+      const { data: authRes, error } = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          data: { full_name: fullName.trim() },
+          emailRedirectTo: redirectTo,
         },
-        { onConflict: 'id' }
-      );
-      if (tableErr) {
-        await supabase.from('users').upsert(
-          {
-            id: user.id,
-            email: user.email ?? '',
-            full_name: trimmed,
-          },
-          { onConflict: 'id' }
-        );
+      });
+      if (error) {
+        if (/already registered/i.test(error.message)) {
+          return {
+            error:
+              'An account with this email already exists. Please sign in or reset your password.',
+          };
+        }
+        return { error: error.message };
       }
 
-      setUser((prev) => (prev ? { ...prev, fullName: trimmed } : prev));
-      setNeedsNameOnboarding(false);
+      if (
+        authRes.user &&
+        Array.isArray(authRes.user.identities) &&
+        authRes.user.identities.length === 0
+      ) {
+        return {
+          error:
+            'An account with this email already exists. Please sign in or reset your password.',
+        };
+      }
+
+      if (!authRes.session) {
+        return { requiresEmailVerification: true };
+      }
+
+      if (authRes.user) {
+        await hydrateAuthenticatedUser({
+          ...mapSupabaseUser(authRes.user),
+          fullName: fullName.trim(),
+        });
+      }
+      return {};
+    },
+    [hydrateAuthenticatedUser]
+  );
+
+  const resendVerificationEmail = useCallback(async (email: string): Promise<{ error?: string }> => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) return { error: 'Enter your email address first.' };
+    if (!isSupabaseConfigured || !supabase) {
+      return { error: 'Unable to send verification email right now.' };
+    }
+    const redirectTo =
+      typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
+    const { error } = await supabase.auth.resend({
+      type: 'signup',
+      email: normalizedEmail,
+      options: { emailRedirectTo: redirectTo },
+    });
+    if (error) return { error: error.message };
+    return {};
+  }, []);
+
+  const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+      return { error: 'Enter a valid registered email address.' };
+    }
+    if (!isSupabaseConfigured || !supabase) {
+      return { error: 'Password reset service is temporarily unavailable.' };
+    }
+    const redirectTo =
+      typeof window !== 'undefined' ? `${window.location.origin}/?type=recovery` : undefined;
+    const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo,
+    });
+    if (error) return { error: error.message };
+    return {};
+  }, []);
+
+  const completePasswordReset = useCallback(
+    async (newPassword: string): Promise<{ error?: string }> => {
+      if (newPassword.length < 6) {
+        return { error: 'Password must be at least 6 characters.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return { error: 'Password reset service is temporarily unavailable.' };
+      }
+      const { data: updateRes, error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) {
+        if (/session/i.test(error.message)) {
+          return {
+            error: 'Your reset link has expired. Please request a new password reset email.',
+          };
+        }
+        return { error: error.message };
+      }
+      setIsPasswordRecovery(false);
+      stripAuthCallbackCodeFromUrl();
+      if (updateRes.user) {
+        await hydrateAuthenticatedUser(mapSupabaseUser(updateRes.user));
+      }
       pushToast({
-        title: `Welcome, ${trimmed}`,
-        description: 'Your TripLedger account is ready.',
+        title: 'Password updated',
+        description: 'You can now sign in with your new password.',
         variant: 'success',
       });
       return {};
     },
-    [pushToast, user]
+    [hydrateAuthenticatedUser, pushToast]
   );
+
+  const cancelPasswordReset = useCallback(async () => {
+    setIsPasswordRecovery(false);
+    stripAuthCallbackCodeFromUrl();
+    if (isSupabaseConfigured && supabase) {
+      await supabase.auth.signOut();
+    }
+    clearSignedOutState();
+  }, [clearSignedOutState]);
+
+  const changePassword = useCallback(
+    async (newPassword: string): Promise<{ error?: string }> => {
+      if (newPassword.length < 6) {
+        return { error: 'New password must be at least 6 characters.' };
+      }
+      if (sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+        return { error: 'Sign in with a verified account to change your password.' };
+      }
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) return { error: error.message };
+      pushToast({
+        title: 'Password changed',
+        description: 'Your account password has been updated.',
+        variant: 'success',
+      });
+      return {};
+    },
+    [pushToast, sessionKind]
+  );
+
+  const launchDemo = useCallback(() => {
+    const demoProfile = createDemoProfile();
+    const demo = createDemoDataset(demoProfile.id);
+    hydratedUserIdRef.current = null;
+    setAuthError(null);
+    setIsPasswordRecovery(false);
+    setSessionKind('demo');
+    setUser(demoProfile);
+    setData({
+      trips: [demo.trip],
+      categories: demo.categories,
+      members: demo.members,
+      contributions: demo.contributions,
+      expenses: demo.expenses,
+      settlements: demo.settlements,
+      sharedReports: demo.sharedReports,
+      activityLogs: demo.activityLogs,
+      activeTripId: demo.trip.id,
+      lastUpdatedAt: new Date().toISOString(),
+    });
+    setPendingSyncCount(0);
+    pushToast({
+      title: 'Demo mode active',
+      description: 'Exploring sample Wayanad Trip (changes are not saved to any account).',
+      variant: 'success',
+    });
+  }, [pushToast]);
+
+  const exitDemo = useCallback(() => {
+    clearSignedOutState();
+  }, [clearSignedOutState]);
 
   const updateProfile = useCallback(
     async (updates: Partial<Pick<UserProfile, 'fullName' | 'defaultCurrency'>>) => {
       if (!user) return;
       const updated = { ...user, ...updates };
       setUser(updated);
-      if (!isSupabaseConfigured && sessionKind === 'authenticated') {
-        saveLocalSessionUser(updated);
-      }
       if (isSupabaseConfigured && supabase && sessionKind === 'authenticated') {
+        await supabase.auth.updateUser({
+          data: { full_name: updated.fullName },
+        });
         await supabase
           .from('users')
           .update({
@@ -1085,6 +1321,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     if (sessionKind === 'authenticated' && isSupabaseConfigured && supabase) {
       await supabase.auth.signOut();
     }
+    setIsPasswordRecovery(false);
     clearSignedOutState();
   }, [clearSignedOutState, sessionKind]);
 
@@ -2036,17 +2273,23 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     isOnline,
     pendingSyncCount,
     isSyncing,
+    isDemoMode: sessionKind === 'demo',
     theme,
     toggleTheme,
     user,
     sessionKind,
-    authMode: isSupabaseConfigured ? 'supabase' : 'local',
     authError,
-    needsNameOnboarding,
+    isPasswordRecovery,
     clearAuthError,
-    sendPhoneOtp,
-    verifyPhoneOtp,
-    completePhoneOnboarding,
+    signInWithEmail,
+    signUpWithEmail,
+    resendVerificationEmail,
+    sendPasswordReset,
+    completePasswordReset,
+    cancelPasswordReset,
+    changePassword,
+    launchDemo,
+    exitDemo,
     updateProfile,
     signOut,
     trips: userTrips,

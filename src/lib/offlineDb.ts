@@ -28,7 +28,7 @@ export interface UserScopedData {
 export interface OfflineSyncItem {
   id: string;
   userId: string;
-  entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'category' | 'settlement' | 'share';
+  entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'category' | 'settlement' | 'share' | 'activity';
   operation: 'upsert' | 'delete';
   payload: unknown;
   createdAt: string;

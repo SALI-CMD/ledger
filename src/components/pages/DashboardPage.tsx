@@ -44,6 +44,8 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const {
     user,
+    isDemoMode,
+    exitDemo,
     activeTrip,
     activeSummary,
     tripExpenses,
@@ -164,6 +166,23 @@ export function DashboardPage({
 
   return (
     <div className="space-y-5">
+      {isDemoMode && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#134E3D]/25 bg-[#DCEFE5] px-4 py-3 text-xs font-semibold text-[#134E3D] dark:border-[#2D8A6B]/40 dark:bg-[#193229] dark:text-[#BCE3D1]">
+          <span>
+            Demo mode — Sample Wayanad Trip (changes are not saved to your account)
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={exitDemo}
+            className="min-h-[36px] border-[#134E3D]/30 bg-white/80 text-[#134E3D] hover:bg-white dark:bg-[#132922] dark:text-[#BCE3D1]"
+          >
+            Create My Own Trip
+          </Button>
+        </div>
+      )}
+
       {/* Trip Hero Card */}
       <Card className="overflow-hidden border-[#134E3D]/15 bg-[#134E3D] text-white dark:bg-[#132922]">
         <CardContent className="p-5 sm:p-6">

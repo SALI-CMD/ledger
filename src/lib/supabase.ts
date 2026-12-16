@@ -1,7 +1,15 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
-const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+function cleanEnv(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim().replace(/^["']|["']$/g, '').trim();
+  return trimmed || undefined;
+}
+
+const supabaseUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL);
+const supabaseAnonKey =
+  cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY) ||
+  cleanEnv(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY);
 
 export const isSupabaseConfigured = Boolean(
   supabaseUrl &&
@@ -11,19 +19,77 @@ export const isSupabaseConfigured = Boolean(
     !supabaseAnonKey.includes('your-supabase-anon-key')
 );
 
+if (!isSupabaseConfigured && typeof console !== 'undefined') {
+  console.warn(
+    '[TripLedger] Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are not set in this build.'
+  );
+}
+
+const REMEMBER_ME_KEY = 'triple_ledger_remember_me';
+
+export function getRememberMePreference(): boolean {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return true;
+    return window.localStorage.getItem(REMEMBER_ME_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function setRememberMePreference(remember: boolean): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(REMEMBER_ME_KEY, remember ? 'true' : 'false');
+    // If turning off Remember Me, clear persisted auth keys from localStorage so session stays tab-scoped
+    if (!remember) {
+      const toRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith('sb-')) toRemove.push(k);
+      }
+      toRemove.forEach((k) => window.localStorage.removeItem(k));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const memoryFallbackStorage = new Map<string, string>();
 
 const safeAuthStorage = {
   getItem(key: string): string | null {
     try {
-      return window.localStorage.getItem(key);
+      const localVal = window.localStorage.getItem(key);
+      if (localVal !== null) return localVal;
     } catch {
-      return memoryFallbackStorage.get(key) ?? null;
+      // ignore
     }
+    try {
+      const sessionVal = window.sessionStorage.getItem(key);
+      if (sessionVal !== null) return sessionVal;
+    } catch {
+      // ignore
+    }
+    return memoryFallbackStorage.get(key) ?? null;
   },
   setItem(key: string, value: string): void {
+    const useLocal = getRememberMePreference();
     try {
-      window.localStorage.setItem(key, value);
+      if (useLocal) {
+        window.localStorage.setItem(key, value);
+        try {
+          window.sessionStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+      } else {
+        window.sessionStorage.setItem(key, value);
+        try {
+          window.localStorage.removeItem(key);
+        } catch {
+          // ignore
+        }
+      }
     } catch {
       memoryFallbackStorage.set(key, value);
     }
@@ -32,8 +98,14 @@ const safeAuthStorage = {
     try {
       window.localStorage.removeItem(key);
     } catch {
-      memoryFallbackStorage.delete(key);
+      // ignore
     }
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+    memoryFallbackStorage.delete(key);
   },
 };
 

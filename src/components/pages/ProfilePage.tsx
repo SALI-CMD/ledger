@@ -1,6 +1,9 @@
 import { useState } from 'react';
 import {
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   LogOut,
   Moon,
   RefreshCw,
@@ -14,13 +17,15 @@ import { InstallAppButton } from '@/components/pwa/InstallAppButton';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { usePwaInstall } from '@/hooks/usePwaInstall';
 import { SUPPORTED_CURRENCIES } from '@/lib/constants';
-import { formatPhoneForDisplay } from '@/lib/phoneAuth';
 
 export function ProfilePage() {
   const { canInstall } = usePwaInstall();
   const {
     user,
+    isDemoMode,
+    exitDemo,
     updateProfile,
+    changePassword,
     signOut,
     theme,
     toggleTheme,
@@ -35,11 +40,46 @@ export function ProfilePage() {
 
   const [fullName, setFullName] = useState(user?.fullName ?? '');
   const [defaultCurrency, setDefaultCurrency] = useState(user?.defaultCurrency ?? 'INR');
-  const accountIdentifier = formatPhoneForDisplay(user?.phone) || user?.email || '';
+
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showNewPw, setShowNewPw] = useState(false);
+  const [pwLoading, setPwLoading] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null);
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
     void updateProfile({ fullName: fullName.trim(), defaultCurrency });
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    setPwSuccess(null);
+
+    if (newPassword.length < 6) {
+      setPwError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('Passwords do not match.');
+      return;
+    }
+
+    setPwLoading(true);
+    try {
+      const res = await changePassword(newPassword);
+      if (res.error) {
+        setPwError(res.error);
+      } else {
+        setNewPassword('');
+        setConfirmPassword('');
+        setPwSuccess('Your password has been updated.');
+      }
+    } finally {
+      setPwLoading(false);
+    }
   };
 
   const handleDownloadBackup = () => {
@@ -74,30 +114,21 @@ export function ProfilePage() {
           Settings &amp; Backup
         </h1>
         <p className="text-sm text-[var(--muted-foreground)]">
-          Manage your profile, theme, offline sync, and JSON backups.
+          Manage your profile, password, theme, offline sync, and JSON backups.
         </p>
       </div>
 
       {/* Organizer Profile */}
       <Card>
         <CardHeader className="flex flex-row items-center gap-3 space-y-0">
-          {user?.avatarUrl ? (
-            <img
-              src={user.avatarUrl}
-              alt={user.fullName}
-              referrerPolicy="no-referrer"
-              className="h-11 w-11 shrink-0 rounded-full object-cover border border-[var(--border)]"
-            />
-          ) : (
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-sm font-bold text-white">
-              {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
-            </div>
-          )}
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-sm font-bold text-white">
+            {user?.fullName?.slice(0, 2).toUpperCase() || 'TL'}
+          </div>
           <div className="min-w-0">
             <CardTitle>Account Profile</CardTitle>
-            {accountIdentifier && (
-              <CardDescription title={accountIdentifier} className="truncate">
-                {accountIdentifier}
+            {user?.email && (
+              <CardDescription title={user.email} className="truncate">
+                {user.email}
               </CardDescription>
             )}
           </div>
@@ -146,6 +177,73 @@ export function ProfilePage() {
           </form>
         </CardContent>
       </Card>
+
+      {/* Change Password */}
+      {!isDemoMode && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
+              <CardTitle>Change Password</CardTitle>
+            </div>
+            <CardDescription>
+              Update your TripLedger account password at any time.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form noValidate onSubmit={handleChangePassword} className="space-y-4">
+              {pwError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+                  {pwError}
+                </div>
+              )}
+              {pwSuccess && (
+                <div className="rounded-xl border border-[#DCEFE5] bg-[#DCEFE5]/60 px-3.5 py-2.5 text-xs font-medium text-[#134E3D] dark:border-[#193229] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                  {pwSuccess}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Label htmlFor="prof-new-pw">New Password</Label>
+                  <div className="relative">
+                    <Input
+                      id="prof-new-pw"
+                      type={showNewPw ? 'text' : 'password'}
+                      placeholder="Minimum 6 characters"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="pr-11"
+                      autoComplete="new-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPw((v) => !v)}
+                      aria-label={showNewPw ? 'Hide password' : 'Show password'}
+                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                    >
+                      {showNewPw ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <Label htmlFor="prof-confirm-pw">Confirm Password</Label>
+                  <Input
+                    id="prof-confirm-pw"
+                    type={showNewPw ? 'text' : 'password'}
+                    placeholder="Re-enter new password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </div>
+              </div>
+              <Button type="submit" variant="outline" disabled={pwLoading}>
+                {pwLoading ? 'Updating...' : 'Update Password'}
+              </Button>
+            </form>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Offline Sync */}
       <Card>
@@ -214,12 +312,17 @@ export function ProfilePage() {
           <div>
             <p className="font-semibold text-sm">Session</p>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Sign out of your TripLedger organizer account on this device.
+              {isDemoMode
+                ? 'Exit Demo mode to sign in or create your own account.'
+                : 'Sign out of your TripLedger organizer account on this device.'}
             </p>
           </div>
-          <Button variant="destructiveOutline" onClick={() => void signOut()}>
+          <Button
+            variant="destructiveOutline"
+            onClick={() => (isDemoMode ? exitDemo() : void signOut())}
+          >
             <LogOut className="h-4 w-4" />
-            Sign out
+            {isDemoMode ? 'Exit Demo' : 'Sign out'}
           </Button>
         </CardContent>
       </Card>
