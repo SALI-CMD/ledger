@@ -121,7 +121,10 @@ function initSupabase(): SupabaseClient | null {
         storage: typeof window !== 'undefined' ? safeAuthStorage : undefined,
       },
     });
-  } catch {
+  } catch (err) {
+    if (typeof console !== 'undefined') {
+      console.error('[TripLedger] Failed to initialize Supabase client:', err);
+    }
     return null;
   }
 }
