@@ -84,3 +84,4 @@ A mobile-first, offline-capable trip fund and expense management web application
 2. Build Command: `npm run build`, Publish Directory: `dist`.
 3. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under Site Configuration → Environment Variables.
 4. Deploy.
+Ledger project updated.
