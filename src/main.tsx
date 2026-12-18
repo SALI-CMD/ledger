@@ -4,6 +4,10 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App';
 import './index.css';
 
+if (typeof window !== 'undefined') {
+  (window as unknown as { __tlBooted?: boolean }).__tlBooted = true;
+}
+
 async function clearServiceWorkerCachesAndReload() {
   try {
     if ('serviceWorker' in navigator) {
@@ -52,9 +56,13 @@ try {
         if (!registration) return;
         const checkUpdate = () => {
           if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-          void registration.update().catch(() => {
-            // ignore offline update check failures
-          });
+          try {
+            void registration.update()?.catch(() => {
+              // ignore offline update check failures
+            });
+          } catch {
+            // ignore update check errors in restricted WebViews
+          }
         };
         window.addEventListener('focus', checkUpdate);
         window.addEventListener('online', checkUpdate);

@@ -20,8 +20,8 @@
   </head>
   <body style="background-color:#F6F7F6;color:#111815" class="antialiased selection:bg-[#DCEFE5] selection:text-[#134E3D]">
     <div id="root">
-      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;color:#134E3D;font-size:14px;font-weight:600;">
-        Loading TripLedger...
+      <div id="tl-boot-splash" style="min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:24px;text-align:center;font-family:-apple-system,BlinkMacSystemFont,'Inter',sans-serif;color:#134E3D;font-size:14px;font-weight:600;">
+        <span id="tl-boot-msg">Loading TripLedger...</span>
       </div>
     </div>
     <noscript>
@@ -29,6 +29,68 @@
         Please enable JavaScript in Safari settings to use TripLedger.
       </div>
     </noscript>
+    <script>
+      (function () {
+        window.__tlBooted = false;
+        function recoverCaches() {
+          var p = Promise.resolve();
+          try {
+            if ('serviceWorker' in navigator) {
+              p = p.then(function () {
+                return navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                });
+              });
+            }
+            if ('caches' in window) {
+              p = p.then(function () {
+                return caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+                });
+              });
+            }
+          } catch (e) {}
+          return p.catch(function () {});
+        }
+        function showReloadButton() {
+          var splash = document.getElementById('tl-boot-splash');
+          var msg = document.getElementById('tl-boot-msg');
+          if (!splash || window.__tlBooted) return;
+          if (msg) msg.textContent = 'TripLedger updated. Tap below to reload without losing local data.';
+          if (!document.getElementById('tl-boot-btn')) {
+            var btn = document.createElement('button');
+            btn.id = 'tl-boot-btn';
+            btn.type = 'button';
+            btn.textContent = 'Reload App';
+            btn.style.cssText = 'min-height:44px;padding:10px 18px;border:none;border-radius:12px;background:#134E3D;color:#fff;font-size:14px;font-weight:600;cursor:pointer;';
+            btn.onclick = function () {
+              recoverCaches().then(function () { window.location.reload(); });
+            };
+            splash.appendChild(btn);
+          }
+        }
+        function attemptAutoRecover() {
+          if (window.__tlBooted) return;
+          try {
+            if (!sessionStorage.getItem('tl_boot_recover')) {
+              sessionStorage.setItem('tl_boot_recover', '1');
+              recoverCaches().then(function () { window.location.reload(); });
+              return;
+            }
+          } catch (e) {}
+          showReloadButton();
+        }
+        window.addEventListener('error', function (ev) {
+          var target = ev && ev.target;
+          if (target && target.tagName === 'SCRIPT' && target.src && target.src.indexOf('/assets/') !== -1) {
+            attemptAutoRecover();
+          }
+        }, true);
+        setTimeout(function () {
+          if (!window.__tlBooted) attemptAutoRecover();
+        }, 5500);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
