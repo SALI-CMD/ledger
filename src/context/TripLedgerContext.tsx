@@ -339,6 +339,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
   const lastRemoteRefreshRef = useRef(0);
+  const retryAttemptRef = useRef(0);
+  const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     dataRef.current = data;
@@ -1177,27 +1179,133 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     };
   }, [clearSignedOutState, hydrateAuthenticatedUser, initialAuthUrl.isEmailVerified, pushToast]);
 
-  // Cross-device background refresh when returning to the app window
+  // Cross-device background refresh, Supabase Realtime sync, and periodic fallback
   useEffect(() => {
     if (sessionKind !== 'authenticated' || !user || !isSupabaseConfigured || !supabase) {
       return;
     }
-    const refreshOnResume = async () => {
-      if (document.visibilityState === 'hidden') return;
+
+    const syncFromCloud = async (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       const now = Date.now();
-      if (now - lastRemoteRefreshRef.current < 15_000) return;
+      if (!force && now - lastRemoteRefreshRef.current < 10_000) return;
       lastRemoteRefreshRef.current = now;
       await flushSyncQueueForUser(user.id, { notify: false, profile: user });
       await pullAndMergeCloudData(user.id, { profile: user });
     };
+
+    const refreshOnResume = () => {
+      void syncFromCloud(false);
+    };
+
     window.addEventListener('focus', refreshOnResume);
     document.addEventListener('visibilitychange', refreshOnResume);
+
+    const scheduleRealtimePull = () => {
+      if (syncInFlightRef.current) return;
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      realtimeTimerRef.current = setTimeout(() => {
+        void syncFromCloud(true);
+      }, 500);
+    };
+
+    const syncTables = [
+      'trips',
+      'categories',
+      'members',
+      'contributions',
+      'expenses',
+      'expense_splits',
+      'settlements',
+      'shared_reports',
+      'activity_logs',
+    ] as const;
+
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    try {
+      channel = supabase.channel(`triple-ledger-sync:${user.id}`);
+      for (const table of syncTables) {
+        channel.on(
+          'postgres_changes',
+          table === 'trips'
+            ? {
+                event: '*',
+                schema: 'public',
+                table,
+                filter: `organizer_id=eq.${user.id}`,
+              }
+            : {
+                event: '*',
+                schema: 'public',
+                table,
+              },
+          scheduleRealtimePull
+        );
+      }
+      channel.subscribe();
+    } catch {
+      // Fall back to focus/interval refresh if Realtime WebSocket is unavailable
+    }
+
+    const intervalId = setInterval(() => {
+      void syncFromCloud(false);
+    }, 45_000);
+
     return () => {
       window.removeEventListener('focus', refreshOnResume);
       document.removeEventListener('visibilitychange', refreshOnResume);
+      clearInterval(intervalId);
+      if (realtimeTimerRef.current) clearTimeout(realtimeTimerRef.current);
+      if (channel && supabase) {
+        void supabase.removeChannel(channel);
+      }
     };
   }, [flushSyncQueueForUser, pullAndMergeCloudData, sessionKind, user]);
+
+  // Automatic exponential backoff retry for failed/pending offline queue items
+  useEffect(() => {
+    if (
+      sessionKind !== 'authenticated' ||
+      !user ||
+      !isSupabaseConfigured ||
+      !supabase ||
+      !isOnline ||
+      isSyncing ||
+      pendingSyncCount === 0
+    ) {
+      if (pendingSyncCount === 0) {
+        retryAttemptRef.current = 0;
+      }
+      return;
+    }
+
+    const isMissingSchema = /PGRST205|schema cache/i.test(lastSyncError ?? '');
+    const delayMs = isMissingSchema
+      ? 30_000
+      : Math.min(60_000, 5_000 * 2 ** Math.min(retryAttemptRef.current, 4));
+
+    const timer = setTimeout(() => {
+      retryAttemptRef.current += 1;
+      void flushSyncQueueForUser(user.id, { notify: false, profile: user }).then((res) => {
+        if (res.failedCount === 0 && res.syncedCount > 0) {
+          retryAttemptRef.current = 0;
+          void pullAndMergeCloudData(user.id, { profile: user });
+        }
+      });
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [
+    flushSyncQueueForUser,
+    isOnline,
+    isSyncing,
+    lastSyncError,
+    pendingSyncCount,
+    pullAndMergeCloudData,
+    sessionKind,
+    user,
+  ]);
 
   // Persist authenticated users' data into their own user-namespaced storage
   useEffect(() => {
@@ -1211,6 +1319,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const syncNow = useCallback(async () => {
     if (sessionKind !== 'authenticated' || !user) return;
+    retryAttemptRef.current = 0;
     const flushRes = await flushSyncQueueForUser(user.id, { notify: true, profile: user });
     const pullRes = await pullAndMergeCloudData(user.id, { profile: user });
     if (flushRes.failedCount === 0 && !pullRes.ok && pullRes.error) {

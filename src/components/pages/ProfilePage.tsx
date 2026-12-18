@@ -249,10 +249,17 @@ export function ProfilePage() {
         <CardHeader>
           <CardTitle>Offline Sync</CardTitle>
           <CardDescription>
-            Status: {isOnline ? 'Online' : 'Offline'} · Pending: {pendingSyncCount}
-            {failedSyncCount > 0 ? ` · Failed: ${failedSyncCount}` : ''}
-            {lastSyncedAt
-              ? ` · Last synced ${new Date(lastSyncedAt).toLocaleTimeString([], {
+            {!isOnline
+              ? `Offline — changes saved locally (${pendingSyncCount} pending)`
+              : isSyncing
+                ? 'Syncing...'
+                : failedSyncCount > 0
+                  ? `Sync failed — retry (${failedSyncCount} failed, ${pendingSyncCount} pending)`
+                  : pendingSyncCount > 0
+                    ? `${pendingSyncCount} pending changes waiting to sync`
+                    : 'All changes synced'}
+            {lastSyncedAt && isOnline && !isSyncing && failedSyncCount === 0 && pendingSyncCount === 0
+              ? ` · ${new Date(lastSyncedAt).toLocaleTimeString([], {
                   hour: '2-digit',
                   minute: '2-digit',
                 })}`
@@ -272,11 +279,13 @@ export function ProfilePage() {
               onClick={() => void syncNow()}
             >
               <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
-              {pendingSyncCount > 0
-                ? failedSyncCount > 0
-                  ? `Retry Sync (${pendingSyncCount})`
-                  : `Sync Pending (${pendingSyncCount})`
-                : 'Sync Now'}
+              {isSyncing
+                ? 'Syncing...'
+                : failedSyncCount > 0
+                  ? `Sync failed — retry (${pendingSyncCount})`
+                  : pendingSyncCount > 0
+                    ? `Sync Pending (${pendingSyncCount})`
+                    : 'Sync Now'}
             </Button>
           </div>
         </CardContent>

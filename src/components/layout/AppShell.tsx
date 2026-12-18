@@ -285,28 +285,48 @@ export function AppShell({
                 className="rounded-full min-h-[40px] px-2.5 sm:px-3"
               />
               {!isOnline && (
-                <Badge variant="danger" className="gap-1">
+                <Badge
+                  variant="danger"
+                  title="Offline — changes saved locally"
+                  className="gap-1"
+                >
                   <CloudOff className="h-3 w-3" />
-                  Offline
+                  <span>Offline</span>
+                  <span className="hidden sm:inline">— changes saved locally</span>
                 </Badge>
               )}
-              {pendingSyncCount > 0 && isOnline && (
+              {isOnline && isSyncing && (
+                <Badge variant="warning" className="gap-1">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  Syncing...
+                </Badge>
+              )}
+              {isOnline && !isSyncing && failedSyncCount > 0 && (
                 <button
                   type="button"
                   onClick={() => void syncNow()}
-                  title={lastSyncError ?? 'Sync pending offline changes'}
-                  className={cn(
-                    'inline-flex min-h-[40px] items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer',
-                    failedSyncCount > 0
-                      ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                  )}
+                  title={lastSyncError ?? 'Sync failed — click to retry'}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 text-xs font-semibold text-red-800 dark:bg-red-950/60 dark:text-red-300 cursor-pointer"
                 >
-                  <RefreshCw className={cn('h-3 w-3', isSyncing && 'animate-spin')} />
-                  {failedSyncCount > 0
-                    ? `Retry Sync (${failedSyncCount})`
-                    : `Sync (${pendingSyncCount})`}
+                  <RefreshCw className="h-3 w-3" />
+                  Sync failed — retry
                 </button>
+              )}
+              {isOnline && !isSyncing && failedSyncCount === 0 && pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  title="Sync pending offline changes"
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  Sync ({pendingSyncCount})
+                </button>
+              )}
+              {isOnline && !isSyncing && failedSyncCount === 0 && pendingSyncCount === 0 && (
+                <Badge variant="default" className="hidden md:inline-flex">
+                  All changes synced
+                </Badge>
               )}
 
               <div className="lg:hidden">
