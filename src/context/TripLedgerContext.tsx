@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
-import { calculateTripFinancials, buildEqualSplits, getMemberExpenseUsageCount } from '@/lib/calculations';
+import {
+  buildEqualSplits,
+  calculateTripFinancials,
+  getMemberExplicitExpenseUsageCount,
+  isSharedEqualExpense,
+} from '@/lib/calculations';
 import {
   buildMigrationQueueForUnsyncedLocalData,
   clearAllOfflineData,
@@ -1928,12 +1933,50 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: new Date().toISOString(),
       };
       const log = appendLog(tripId, 'member', 'added', `Added member ${member.fullName}`);
-      setData((prev) => ({
-        ...prev,
-        members: [...prev.members, member],
-        activityLogs: [log, ...prev.activityLogs],
-      }));
+
+      const currentMemberIds = dataRef.current.members
+        .filter((m) => m.tripId === tripId)
+        .map((m) => m.id);
+      const nextMemberIds = [...currentMemberIds, member.id];
+      const now = new Date().toISOString();
+      const updatedSharedExpenses: Expense[] = [];
+
+      setData((prev) => {
+        const nextMembers = [...prev.members, member];
+        const allTripMemberIds = nextMembers.filter((m) => m.tripId === tripId).map((m) => m.id);
+        const nextExpenses = prev.expenses.map((exp) => {
+          if (exp.tripId !== tripId || !isSharedEqualExpense(exp)) return exp;
+          const updated: Expense = {
+            ...exp,
+            splitType: 'equal_all',
+            splits: buildEqualSplits(exp.id, exp.amountMinor, allTripMemberIds),
+            updatedAt: now,
+          };
+          return updated;
+        });
+        return {
+          ...prev,
+          members: nextMembers,
+          expenses: nextExpenses,
+          activityLogs: [log, ...prev.activityLogs],
+        };
+      });
+
+      for (const exp of dataRef.current.expenses) {
+        if (exp.tripId === tripId && isSharedEqualExpense(exp)) {
+          updatedSharedExpenses.push({
+            ...exp,
+            splitType: 'equal_all',
+            splits: buildEqualSplits(exp.id, exp.amountMinor, nextMemberIds),
+            updatedAt: now,
+          });
+        }
+      }
+
       void queueMutation('member', 'upsert', member);
+      updatedSharedExpenses.forEach((exp) => {
+        void queueMutation('expense', 'upsert', exp);
+      });
       return member;
     },
     [appendLog, queueMutation]
@@ -1977,7 +2020,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const removedMember = data.members[removedIndex];
 
       const tripExpensesList = data.expenses.filter((e) => e.tripId === removedMember.tripId);
-      const expenseUsageCount = getMemberExpenseUsageCount(memberId, tripExpensesList);
+      const expenseUsageCount = getMemberExplicitExpenseUsageCount(memberId, tripExpensesList);
 
       if (expenseUsageCount > 0) {
         return {
@@ -2008,15 +2051,51 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         `Deleted member ${removedMember.fullName}`
       );
 
-      setData((prev) => ({
-        ...prev,
-        members: prev.members.filter((m) => m.id !== memberId),
-        contributions: prev.contributions.filter((c) => c.memberId !== memberId),
-        activityLogs: [log, ...prev.activityLogs],
-      }));
+      const remainingTripMemberIds = data.members
+        .filter((m) => m.tripId === removedMember.tripId && m.id !== memberId)
+        .map((m) => m.id);
+      const now = new Date().toISOString();
+      const updatedSharedExpenses: Expense[] = [];
+
+      setData((prev) => {
+        const nextMembers = prev.members.filter((m) => m.id !== memberId);
+        const remIds = nextMembers
+          .filter((m) => m.tripId === removedMember.tripId)
+          .map((m) => m.id);
+        return {
+          ...prev,
+          members: nextMembers,
+          contributions: prev.contributions.filter((c) => c.memberId !== memberId),
+          expenses: prev.expenses.map((exp) => {
+            if (exp.tripId !== removedMember.tripId || !isSharedEqualExpense(exp)) return exp;
+            return {
+              ...exp,
+              splitType: 'equal_all',
+              splits: buildEqualSplits(exp.id, exp.amountMinor, remIds),
+              updatedAt: now,
+            };
+          }),
+          activityLogs: [log, ...prev.activityLogs],
+        };
+      });
+
+      for (const exp of tripExpensesList) {
+        if (isSharedEqualExpense(exp)) {
+          updatedSharedExpenses.push({
+            ...exp,
+            splitType: 'equal_all',
+            splits: buildEqualSplits(exp.id, exp.amountMinor, remainingTripMemberIds),
+            updatedAt: now,
+          });
+        }
+      }
+
       void queueMutation('member', 'delete', {
         id: removedMember.id,
         tripId: removedMember.tripId,
+      });
+      updatedSharedExpenses.forEach((exp) => {
+        void queueMutation('expense', 'upsert', exp);
       });
 
       pushToast({
@@ -2024,18 +2103,42 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         description: `${removedMember.fullName} removed from trip.`,
         durationMs: 6000,
         undoAction: () => {
+          const restoreNow = new Date().toISOString();
+          const restoredIds = [...remainingTripMemberIds, removedMember.id];
           setData((prev) => {
             if (prev.members.some((m) => m.id === removedMember.id)) return prev;
             const restoredMembers = [...prev.members];
             const insertAt = Math.min(removedIndex, restoredMembers.length);
             restoredMembers.splice(insertAt, 0, removedMember);
+            const nextTripIds = restoredMembers
+              .filter((m) => m.tripId === removedMember.tripId)
+              .map((m) => m.id);
             return {
               ...prev,
               members: restoredMembers,
               contributions: [...prev.contributions, ...removedContributions],
+              expenses: prev.expenses.map((exp) => {
+                if (exp.tripId !== removedMember.tripId || !isSharedEqualExpense(exp)) return exp;
+                return {
+                  ...exp,
+                  splitType: 'equal_all',
+                  splits: buildEqualSplits(exp.id, exp.amountMinor, nextTripIds),
+                  updatedAt: restoreNow,
+                };
+              }),
             };
           });
           void queueMutation('member', 'upsert', removedMember);
+          for (const exp of dataRef.current.expenses) {
+            if (exp.tripId === removedMember.tripId && isSharedEqualExpense(exp)) {
+              void queueMutation('expense', 'upsert', {
+                ...exp,
+                splitType: 'equal_all',
+                splits: buildEqualSplits(exp.id, exp.amountMinor, restoredIds),
+                updatedAt: restoreNow,
+              });
+            }
+          }
         },
       });
 

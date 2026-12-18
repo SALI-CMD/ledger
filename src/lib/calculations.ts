@@ -14,6 +14,38 @@ import { getCategoryMeta } from './constants';
 import { generateId } from './utils';
 
 /**
+ * Returns true when an expense is shared equally across all current trip members
+ * (any pooled_fund expense or explicit equal_all split).
+ */
+export function isSharedEqualExpense(
+  exp: Pick<Expense, 'paymentSource' | 'splitType'>
+): boolean {
+  return exp.paymentSource === 'pooled_fund' || exp.splitType === 'equal_all';
+}
+
+/**
+ * Rebuilds `splits` for all shared expenses in a list using the current `memberIds`
+ * so persisted `expense_splits` rows stay synchronized across devices.
+ */
+export function recalculateSharedExpenseSplits(
+  expenses: Expense[],
+  memberIds: string[],
+  tripId?: string
+): Expense[] {
+  const now = new Date().toISOString();
+  return expenses.map((exp) => {
+    if (tripId && exp.tripId !== tripId) return exp;
+    if (!isSharedEqualExpense(exp)) return exp;
+    return {
+      ...exp,
+      splitType: 'equal_all',
+      splits: buildEqualSplits(exp.id, exp.amountMinor, memberIds),
+      updatedAt: now,
+    };
+  });
+}
+
+/**
  * Distributes `totalMinor` equally across `memberIds`, assigning any leftover single minor units
  * deterministically to the first members so the sum of splits ALWAYS equals `totalMinor`.
  */
@@ -141,11 +173,17 @@ export function calculateTripFinancials(
     return sum + Math.max(0, m.expectedContributionMinor - paid);
   }, 0);
 
-  // Sum expenses (pooled vs personal) and allocated splits per member
+  // Sum expenses (pooled vs personal) and allocated splits per member.
+  // All shared (pooled_fund / equal_all) expenses are totaled and divided equally
+  // across ALL current trip members so adding or removing a member automatically
+  // recalculates historical shared expense shares with exact minor-unit rounding.
   let pooledExpensesMinor = 0;
   let personalExpensesMinor = 0;
+  let sharedEqualExpensesMinor = 0;
   const personallyPaidByMember = new Map<string, number>();
   const allocatedShareByMember = new Map<string, number>();
+  const currentMemberIds = members.map((m) => m.id);
+  const currentMemberIdSet = new Set(currentMemberIds);
 
   for (const exp of expenses) {
     if (exp.paymentSource === 'pooled_fund') {
@@ -160,17 +198,34 @@ export function calculateTripFinancials(
       }
     }
 
-    // Use explicit splits if present; fallback to equal split across all members
-    const splits =
-      exp.splits && exp.splits.length > 0
-        ? exp.splits
-        : buildEqualSplits(
-            exp.id,
-            exp.amountMinor,
-            members.map((m) => m.id)
-          );
+    if (isSharedEqualExpense(exp)) {
+      sharedEqualExpensesMinor += exp.amountMinor;
+      continue;
+    }
 
-    for (const sp of splits) {
+    // Explicit non-shared split (selected / custom_amount / custom_percentage):
+    // filter to current members, falling back to shared equal split if orphaned.
+    const validSplits = (exp.splits ?? []).filter((sp) => currentMemberIdSet.has(sp.memberId));
+    const validSplitSum = validSplits.reduce((sum, sp) => sum + sp.amountMinor, 0);
+    if (validSplits.length > 0 && validSplitSum === exp.amountMinor) {
+      for (const sp of validSplits) {
+        allocatedShareByMember.set(
+          sp.memberId,
+          (allocatedShareByMember.get(sp.memberId) ?? 0) + sp.amountMinor
+        );
+      }
+    } else {
+      sharedEqualExpensesMinor += exp.amountMinor;
+    }
+  }
+
+  if (sharedEqualExpensesMinor > 0 && currentMemberIds.length > 0) {
+    const sharedSplits = buildEqualSplits(
+      'shared-trip-expenses',
+      sharedEqualExpensesMinor,
+      currentMemberIds
+    );
+    for (const sp of sharedSplits) {
       allocatedShareByMember.set(
         sp.memberId,
         (allocatedShareByMember.get(sp.memberId) ?? 0) + sp.amountMinor
@@ -417,5 +472,22 @@ export function getMemberExpenseUsageCount(
     (e) =>
       e.paidByMemberId === memberId ||
       (Array.isArray(e.splits) && e.splits.some((s) => s.memberId === memberId))
+  ).length;
+}
+
+/**
+ * Counts expenses that explicitly bind `memberId` as personal payer or in a
+ * non-shared custom/selected split (shared equal_all expenses auto-recalculate).
+ */
+export function getMemberExplicitExpenseUsageCount(
+  memberId: string,
+  expenses: Expense[]
+): number {
+  return expenses.filter(
+    (e) =>
+      e.paidByMemberId === memberId ||
+      (!isSharedEqualExpense(e) &&
+        Array.isArray(e.splits) &&
+        e.splits.some((s) => s.memberId === memberId && s.amountMinor > 0))
   ).length;
 }

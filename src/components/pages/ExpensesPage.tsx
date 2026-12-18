@@ -19,6 +19,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
+import { isSharedEqualExpense } from '@/lib/calculations';
 import { getCategoryMeta } from '@/lib/constants';
 import { formatCurrency } from '@/lib/currency';
 import { formatDateTime, formatShortDate } from '@/lib/utils';
@@ -285,7 +286,9 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                             </div>
                             <p className="text-xs text-[var(--muted-foreground)]">
                               {formatDateTime(exp.dateTime)} · {exp.paymentMethod} · Split:{' '}
-                              {exp.splitType.replace('_', ' ')} ({exp.splits.length} members)
+                              {exp.splitType.replace('_', ' ')} (
+                              {isSharedEqualExpense(exp) ? tripMembers.length : exp.splits.length}{' '}
+                              members)
                             </p>
                             {exp.notes && (
                               <p className="text-xs text-[var(--muted-foreground)]">

@@ -28,7 +28,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { calculateTripFinancials } from '@/lib/calculations';
+import { calculateTripFinancials, isSharedEqualExpense } from '@/lib/calculations';
 import { formatCurrency } from '@/lib/currency';
 import {
   buildFormattedTextSummary,
@@ -45,6 +45,7 @@ export function ReportsPage() {
     activeTrip,
     tripCategories,
     tripMembers,
+    tripContributions,
     tripExpenses,
     tripSettlements,
     tripSharedReports,
@@ -73,6 +74,7 @@ export function ReportsPage() {
       if (categoryFilter !== 'all' && e.categoryId !== categoryFilter) return false;
       if (
         memberFilter !== 'all' &&
+        !isSharedEqualExpense(e) &&
         e.paidByMemberId !== memberFilter &&
         !e.splits.some((s) => s.memberId === memberFilter && s.amountMinor > 0)
       ) {
@@ -87,12 +89,12 @@ export function ReportsPage() {
     return calculateTripFinancials({
       trip: activeTrip,
       members: tripMembers,
-      contributions: [],
+      contributions: tripContributions,
       expenses: filteredExpenses,
       categories: tripCategories,
       settlements: tripSettlements,
     });
-  }, [activeTrip, tripMembers, filteredExpenses, tripCategories, tripSettlements]);
+  }, [activeTrip, tripMembers, tripContributions, filteredExpenses, tripCategories, tripSettlements]);
 
   if (!activeTrip || !reportSummary) {
     return (
