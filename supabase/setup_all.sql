@@ -163,6 +163,12 @@ CREATE INDEX IF NOT EXISTS idx_expenses_trip ON public.expenses(trip_id);
 CREATE INDEX IF NOT EXISTS idx_expense_splits_expense ON public.expense_splits(expense_id);
 CREATE INDEX IF NOT EXISTS idx_settlements_trip ON public.settlements(trip_id);
 CREATE INDEX IF NOT EXISTS idx_shared_reports_token ON public.shared_reports(share_token);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_trip ON public.activity_logs(trip_id);
+CREATE INDEX IF NOT EXISTS idx_expense_splits_member ON public.expense_splits(member_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_category ON public.expenses(category_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_paid_by_member ON public.expenses(paid_by_member_id);
+CREATE INDEX IF NOT EXISTS idx_settlements_member ON public.settlements(member_id);
+CREATE INDEX IF NOT EXISTS idx_shared_reports_trip ON public.shared_reports(trip_id);
 
 -- Auto-create & sync user profile on signup (leaves phone user full_name empty until entered)
 CREATE OR REPLACE FUNCTION public.handle_new_user()
@@ -248,42 +254,51 @@ SECURITY DEFINER SET search_path = public
 AS $$
   SELECT EXISTS (
     SELECT 1 FROM public.trips
-    WHERE id = p_trip_id AND organizer_id = auth.uid()
+    WHERE id = p_trip_id AND organizer_id = (select auth.uid())
   );
 $$;
 
--- RLS Policies (idempotent)
+REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.is_trip_organizer(UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_trip_organizer(UUID) TO authenticated;
+
+-- RLS Policies (idempotent, scoped to authenticated role)
 DROP POLICY IF EXISTS "Users can view and update own profile" ON public.users;
 CREATE POLICY "Users can view and update own profile" ON public.users
-  FOR ALL USING (id = auth.uid()) WITH CHECK (id = auth.uid());
+  FOR ALL TO authenticated
+  USING (id = (select auth.uid())) WITH CHECK (id = (select auth.uid()));
 
 DROP POLICY IF EXISTS "Users can insert own profile" ON public.users;
-CREATE POLICY "Users can insert own profile" ON public.users
-  FOR INSERT WITH CHECK (id = auth.uid());
 
 DROP POLICY IF EXISTS "Organizers manage own trips" ON public.trips;
 CREATE POLICY "Organizers manage own trips" ON public.trips
-  FOR ALL USING (organizer_id = auth.uid()) WITH CHECK (organizer_id = auth.uid());
+  FOR ALL TO authenticated
+  USING (organizer_id = (select auth.uid())) WITH CHECK (organizer_id = (select auth.uid()));
 
 DROP POLICY IF EXISTS "Organizers manage trip categories" ON public.categories;
 CREATE POLICY "Organizers manage trip categories" ON public.categories
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage trip members" ON public.members;
 CREATE POLICY "Organizers manage trip members" ON public.members
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage trip contributions" ON public.contributions;
 CREATE POLICY "Organizers manage trip contributions" ON public.contributions
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage trip expenses" ON public.expenses;
 CREATE POLICY "Organizers manage trip expenses" ON public.expenses
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage trip expense splits" ON public.expense_splits;
 CREATE POLICY "Organizers manage trip expense splits" ON public.expense_splits
-  FOR ALL USING (
+  FOR ALL TO authenticated
+  USING (
     EXISTS (
       SELECT 1 FROM public.expenses e
       WHERE e.id = expense_id AND public.is_trip_organizer(e.trip_id)
@@ -297,15 +312,18 @@ CREATE POLICY "Organizers manage trip expense splits" ON public.expense_splits
 
 DROP POLICY IF EXISTS "Organizers manage trip settlements" ON public.settlements;
 CREATE POLICY "Organizers manage trip settlements" ON public.settlements
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage shared reports" ON public.shared_reports;
 CREATE POLICY "Organizers manage shared reports" ON public.shared_reports
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 DROP POLICY IF EXISTS "Organizers manage activity logs" ON public.activity_logs;
 CREATE POLICY "Organizers manage activity logs" ON public.activity_logs
-  FOR ALL USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
+  FOR ALL TO authenticated
+  USING (public.is_trip_organizer(trip_id)) WITH CHECK (public.is_trip_organizer(trip_id));
 
 -- Secure Read-Only RPC for Public Shared Reports
 CREATE OR REPLACE FUNCTION public.get_shared_trip_report(p_token TEXT, p_password_hash TEXT DEFAULT NULL)
