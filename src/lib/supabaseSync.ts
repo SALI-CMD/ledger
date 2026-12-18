@@ -11,8 +11,15 @@ import type {
   Trip,
 } from '@/types';
 
-export async function fetchUserDataFromSupabase(userId: string): Promise<UserScopedData | null> {
-  if (!isSupabaseConfigured || !supabase || !userId) return null;
+export interface FetchUserDataResult {
+  data: UserScopedData | null;
+  error: string | null;
+}
+
+export async function fetchUserDataWithStatus(userId: string): Promise<FetchUserDataResult> {
+  if (!isSupabaseConfigured || !supabase || !userId) {
+    return { data: null, error: 'Supabase is not configured.' };
+  }
 
   const { data: tripRows, error: tripsErr } = await supabase
     .from('trips')
@@ -20,9 +27,11 @@ export async function fetchUserDataFromSupabase(userId: string): Promise<UserSco
     .eq('organizer_id', userId)
     .order('created_at', { ascending: false });
 
-  if (tripsErr) return null;
+  if (tripsErr) {
+    return { data: null, error: tripsErr.message };
+  }
   if (!tripRows || tripRows.length === 0) {
-    return createEmptyUserData();
+    return { data: createEmptyUserData(), error: null };
   }
 
   const trips: Trip[] = tripRows.map((t) => ({
@@ -63,6 +72,18 @@ export async function fetchUserDataFromSupabase(userId: string): Promise<UserSco
     supabase.from('shared_reports').select('*').in('trip_id', tripIds),
     supabase.from('activity_logs').select('*').in('trip_id', tripIds),
   ]);
+
+  const childErr =
+    catRes.error ||
+    memRes.error ||
+    contribRes.error ||
+    expRes.error ||
+    stlRes.error ||
+    shareRes.error ||
+    logRes.error;
+  if (childErr) {
+    return { data: null, error: childErr.message };
+  }
 
   const categories: Category[] = (catRes.data ?? []).map((c) => ({
     id: String(c.id),
@@ -170,19 +191,27 @@ export async function fetchUserDataFromSupabase(userId: string): Promise<UserSco
     createdAt: String(l.created_at),
   }));
 
-  return sanitizeUserScopedData(
-    {
-      trips,
-      categories,
-      members,
-      contributions,
-      expenses,
-      settlements,
-      sharedReports,
-      activityLogs,
-      activeTripId: trips.find((t) => !t.archived)?.id ?? trips[0]?.id ?? null,
-      lastUpdatedAt: new Date().toISOString(),
-    },
-    userId
-  );
+  return {
+    data: sanitizeUserScopedData(
+      {
+        trips,
+        categories,
+        members,
+        contributions,
+        expenses,
+        settlements,
+        sharedReports,
+        activityLogs,
+        activeTripId: trips.find((t) => !t.archived)?.id ?? trips[0]?.id ?? null,
+        lastUpdatedAt: new Date().toISOString(),
+      },
+      userId
+    ),
+    error: null,
+  };
+}
+
+export async function fetchUserDataFromSupabase(userId: string): Promise<UserScopedData | null> {
+  const res = await fetchUserDataWithStatus(userId);
+  return res.data;
 }

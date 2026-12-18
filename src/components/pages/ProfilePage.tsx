@@ -29,6 +29,9 @@ export function ProfilePage() {
     toggleTheme,
     isOnline,
     pendingSyncCount,
+    failedSyncCount,
+    lastSyncError,
+    lastSyncedAt,
     isSyncing,
     syncNow,
     exportBackupJson,
@@ -246,18 +249,36 @@ export function ProfilePage() {
         <CardHeader>
           <CardTitle>Offline Sync</CardTitle>
           <CardDescription>
-            Status: {isOnline ? 'Online' : 'Offline'} · Pending offline queue: {pendingSyncCount}
+            Status: {isOnline ? 'Online' : 'Offline'} · Pending: {pendingSyncCount}
+            {failedSyncCount > 0 ? ` · Failed: ${failedSyncCount}` : ''}
+            {lastSyncedAt
+              ? ` · Last synced ${new Date(lastSyncedAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}`
+              : ''}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2.5">
-          <Button
-            variant="outline"
-            disabled={!isOnline || pendingSyncCount === 0 || isSyncing}
-            onClick={() => void syncNow()}
-          >
-            <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
-            Sync Pending ({pendingSyncCount})
-          </Button>
+        <CardContent className="space-y-3">
+          {lastSyncError && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+              Last sync issue: {lastSyncError}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2.5">
+            <Button
+              variant="outline"
+              disabled={!isOnline || isSyncing}
+              onClick={() => void syncNow()}
+            >
+              <RefreshCw className={`h-4 w-4 ${isSyncing ? 'animate-spin' : ''}`} />
+              {pendingSyncCount > 0
+                ? failedSyncCount > 0
+                  ? `Retry Sync (${pendingSyncCount})`
+                  : `Sync Pending (${pendingSyncCount})`
+                : 'Sync Now'}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

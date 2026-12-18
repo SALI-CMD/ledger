@@ -73,7 +73,7 @@ export interface Contribution {
   notes?: string;
   screenshotUrl?: string;
   createdAt: string;
-  syncStatus?: 'synced' | 'pending';
+  syncStatus?: 'synced' | 'pending' | 'failed';
 }
 
 export interface ExpenseSplit {
@@ -101,7 +101,7 @@ export interface Expense {
   splits: ExpenseSplit[];
   createdAt: string;
   updatedAt: string;
-  syncStatus?: 'synced' | 'pending';
+  syncStatus?: 'synced' | 'pending' | 'failed';
 }
 
 export interface SettlementRecord {

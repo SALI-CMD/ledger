@@ -38,8 +38,30 @@ if (typeof window !== 'undefined') {
 
 try {
   if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let refreshing = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+
     registerSW({
       immediate: true,
+      onRegisteredSW(_swUrl, registration) {
+        if (!registration) return;
+        const checkUpdate = () => {
+          if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+          void registration.update().catch(() => {
+            // ignore offline update check failures
+          });
+        };
+        window.addEventListener('focus', checkUpdate);
+        window.addEventListener('online', checkUpdate);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') checkUpdate();
+        });
+      },
       onRegisterError() {
         // Ignore registration errors in iOS in-app browsers or Lockdown Mode
       },

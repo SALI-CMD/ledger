@@ -51,6 +51,8 @@ export function AppShell({
     activeTrip,
     isOnline,
     pendingSyncCount,
+    failedSyncCount,
+    lastSyncError,
     isSyncing,
     syncNow,
     theme,
@@ -292,10 +294,18 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => void syncNow()}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-800 cursor-pointer"
+                  title={lastSyncError ?? 'Sync pending offline changes'}
+                  className={cn(
+                    'inline-flex min-h-[40px] items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold cursor-pointer',
+                    failedSyncCount > 0
+                      ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                  )}
                 >
                   <RefreshCw className={cn('h-3 w-3', isSyncing && 'animate-spin')} />
-                  Sync ({pendingSyncCount})
+                  {failedSyncCount > 0
+                    ? `Retry Sync (${failedSyncCount})`
+                    : `Sync (${pendingSyncCount})`}
                 </button>
               )}
 

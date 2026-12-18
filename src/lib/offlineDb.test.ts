@@ -1,12 +1,19 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  buildMigrationQueueForUnsyncedLocalData,
   createEmptyUserData,
+  enqueueSyncItem,
+  getPendingSyncItems,
   loadLocalSessionUser,
+  loadPreSyncBackup,
   loadUserScopedData,
+  mergeRemoteAndLocalData,
   purgeLegacyGlobalState,
   sanitizeUserScopedData,
   saveLocalSessionUser,
+  savePreSyncBackup,
   saveUserScopedData,
+  updateSyncItemError,
 } from './offlineDb';
 import type { Trip } from '@/types';
 
@@ -263,5 +270,85 @@ describe('Per-user storage isolation & contributions migration', () => {
     expect(kiran?.expectedContributionMinor).toBe(300000);
     expect(meera?.payMode).toBe('cash');
     expect(sita?.payMode).toBe('cash');
+  });
+
+  it('7. Sync queue deduplicates repeated edits, tracks failed items, and backs up unsynced data', async () => {
+    const trip1 = makeTrip('trip-waynd', 'user-1', 'Waynd');
+    await enqueueSyncItem({
+      id: 'sync-1',
+      userId: 'user-1',
+      entityType: 'trip',
+      operation: 'upsert',
+      payload: trip1,
+      createdAt: '2026-12-18T01:00:00Z',
+    });
+    await enqueueSyncItem({
+      id: 'sync-2',
+      userId: 'user-1',
+      entityType: 'trip',
+      operation: 'upsert',
+      payload: { ...trip1, destination: 'Wayanad' },
+      createdAt: '2026-12-18T01:01:00Z',
+    });
+
+    const pending = await getPendingSyncItems('user-1');
+    expect(pending).toHaveLength(1);
+    expect((pending[0].payload as Trip).destination).toBe('Wayanad');
+
+    await updateSyncItemError('sync-2', 'PGRST205: table missing');
+    const afterErr = await getPendingSyncItems('user-1');
+    expect(afterErr[0].retryCount).toBe(1);
+    expect(afterErr[0].lastError).toBe('PGRST205: table missing');
+
+    const localData = {
+      ...createEmptyUserData(),
+      trips: [{ ...trip1, destination: 'Wayanad' }],
+      activeTripId: 'trip-waynd',
+    };
+    await savePreSyncBackup('user-1', localData, afterErr);
+    // Saving empty state must not erase the non-empty pre-sync backup
+    await savePreSyncBackup('user-1', createEmptyUserData(), []);
+    const backup = await loadPreSyncBackup('user-1');
+    expect(backup?.data.trips.map((t) => t.name)).toEqual(['Waynd']);
+  });
+
+  it('8. Migration queue & remote merge preserve unsynced local Waynd trip when cloud is empty', () => {
+    const wayndTrip = makeTrip('trip-waynd', 'user-1', 'Waynd');
+    const localData = {
+      ...createEmptyUserData(),
+      trips: [wayndTrip],
+      members: [
+        {
+          id: 'mem-1',
+          tripId: 'trip-waynd',
+          fullName: 'Sali',
+          expectedContributionMinor: 500000,
+          fundMinor: 500000,
+          payMode: 'gpay' as const,
+          createdAt: '2026-12-18T00:00:00Z',
+        },
+      ],
+      activeTripId: 'trip-waynd',
+    };
+    const emptyRemote = createEmptyUserData();
+
+    const migrationQueue = buildMigrationQueueForUnsyncedLocalData(
+      emptyRemote,
+      localData,
+      [],
+      'user-1',
+      new Set()
+    );
+    expect(migrationQueue.map((i) => i.entityType)).toEqual(['trip', 'member']);
+
+    const merged = mergeRemoteAndLocalData(
+      emptyRemote,
+      localData,
+      migrationQueue,
+      'user-1',
+      new Set()
+    );
+    expect(merged.trips.map((t) => t.name)).toEqual(['Waynd']);
+    expect(merged.members.map((m) => m.fullName)).toEqual(['Sali']);
   });
 });

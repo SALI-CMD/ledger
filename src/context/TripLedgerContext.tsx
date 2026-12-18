@@ -2,16 +2,23 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { DEFAULT_CATEGORIES } from '@/lib/constants';
 import { calculateTripFinancials, buildEqualSplits, getMemberExpenseUsageCount } from '@/lib/calculations';
 import {
+  buildMigrationQueueForUnsyncedLocalData,
   clearAllOfflineData,
   createEmptyUserData,
   enqueueSyncItem,
+  forgetSyncedTripId,
   getPendingSyncItems,
+  getSyncEntityId,
   loadUserScopedData,
+  markTripsSynced,
+  mergeRemoteAndLocalData,
   purgeLegacyGlobalState,
   removeSyncItem,
   sanitizeUserScopedData,
   saveLocalSessionUser,
+  savePreSyncBackup,
   saveUserScopedData,
+  updateSyncItemError,
   type OfflineSyncItem,
   type UserScopedData,
 } from '@/lib/offlineDb';
@@ -20,7 +27,7 @@ import {
   setRememberMePreference,
   supabase,
 } from '@/lib/supabase';
-import { fetchUserDataFromSupabase } from '@/lib/supabaseSync';
+import { fetchUserDataWithStatus } from '@/lib/supabaseSync';
 import { generateId, sha256Hex } from '@/lib/utils';
 import type {
   ActivityLog,
@@ -51,6 +58,9 @@ interface TripLedgerContextValue {
   isReady: boolean;
   isOnline: boolean;
   pendingSyncCount: number;
+  failedSyncCount: number;
+  lastSyncError: string | null;
+  lastSyncedAt: string | null;
   isSyncing: boolean;
   theme: 'light' | 'dark';
   toggleTheme: () => void;
@@ -305,6 +315,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   );
   const initialAuthUrl = useMemo(() => consumeAuthUrlParams(), []);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [failedSyncCount, setFailedSyncCount] = useState(0);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [authError, setAuthError] = useState<string | null>(initialAuthUrl.error);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(initialAuthUrl.isRecovery);
@@ -319,11 +332,21 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     return 'light';
   });
 
+  const dataRef = useRef(data);
+  const userRef = useRef(user);
   const recentSubmissionRef = useRef<{ signature: string; timestamp: number } | null>(null);
   const syncInFlightRef = useRef(false);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
   const lastRemoteRefreshRef = useRef(0);
+
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -370,21 +393,61 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   };
 
   const flushSyncQueueForUser = useCallback(
-    async (targetUserId: string, options?: { notify?: boolean }) => {
+    async (
+      targetUserId: string,
+      options?: { notify?: boolean; profile?: UserProfile; localSnapshot?: UserScopedData }
+    ): Promise<{ syncedCount: number; failedCount: number; lastError: string | null }> => {
       if (
         !isSupabaseConfigured ||
         !supabase ||
         !targetUserId ||
         (typeof navigator !== 'undefined' && !navigator.onLine)
       ) {
-        return;
+        return { syncedCount: 0, failedCount: 0, lastError: null };
       }
-      if (syncInFlightRef.current) return;
+      if (syncInFlightRef.current) {
+        return { syncedCount: 0, failedCount: 0, lastError: null };
+      }
 
       const rawQueue = await getPendingSyncItems(targetUserId);
-      if (rawQueue.length === 0) return;
+      if (rawQueue.length === 0) {
+        setPendingSyncCount(0);
+        setFailedSyncCount(0);
+        return { syncedCount: 0, failedCount: 0, lastError: null };
+      }
 
-      const queue = [...rawQueue].sort((a, b) => {
+      // Back up unsynchronized local data before attempting cloud migration/sync
+      await savePreSyncBackup(
+        targetUserId,
+        options?.localSnapshot ?? dataRef.current,
+        rawQueue
+      );
+
+      // Coalesce duplicate legacy queue entries per (entityType, entityId), keeping newest payload
+      const latestByKey = new Map<string, OfflineSyncItem>();
+      const supersededIdsByKey = new Map<string, string[]>();
+      const unkeyedItems: OfflineSyncItem[] = [];
+
+      const chronological = [...rawQueue].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+      for (const item of chronological) {
+        const entityId = getSyncEntityId(item.payload);
+        if (!entityId) {
+          unkeyedItems.push(item);
+          continue;
+        }
+        const key = `${item.entityType}:${entityId}`;
+        const prev = latestByKey.get(key);
+        if (prev) {
+          const list = supersededIdsByKey.get(key) ?? [];
+          list.push(prev.id);
+          supersededIdsByKey.set(key, list);
+        }
+        latestByKey.set(key, item);
+      }
+
+      const queue = [...latestByKey.values(), ...unkeyedItems].sort((a, b) => {
         if (a.operation !== b.operation) {
           return a.operation === 'upsert' ? -1 : 1;
         }
@@ -396,10 +459,30 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       syncInFlightRef.current = true;
       setIsSyncing(true);
       let syncedCount = 0;
+      let failedCount = 0;
+      let firstError: string | null = null;
+      const syncedTripIds: string[] = [];
 
       try {
+        // Ensure organizer profile row exists in public.users before upserting trips
+        const activeProfile = options?.profile ?? userRef.current;
+        if (activeProfile && activeProfile.id === targetUserId) {
+          const { error: userErr } = await supabase.from('users').upsert(
+            {
+              id: activeProfile.id,
+              email: activeProfile.email,
+              full_name: activeProfile.fullName,
+              avatar_url: activeProfile.avatarUrl ?? null,
+            },
+            { onConflict: 'id' }
+          );
+          if (userErr) {
+            firstError = userErr.message;
+          }
+        }
+
         for (const item of queue) {
-          let syncErr: { message?: string } | null = null;
+          let syncErr: { message?: string; code?: string } | null = null;
           try {
             if (item.entityType === 'trip') {
               if (item.operation === 'upsert') {
@@ -419,8 +502,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                   status: t.status,
                   archived: t.archived,
                   read_only: t.readOnly,
+                  created_at: t.createdAt,
+                  updated_at: t.updatedAt,
                 });
                 syncErr = error;
+                if (!error) syncedTripIds.push(t.id);
               } else {
                 const payload = item.payload as { id?: string };
                 if (payload?.id) {
@@ -430,6 +516,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                     .eq('id', payload.id)
                     .eq('organizer_id', targetUserId);
                   syncErr = error;
+                  if (!error) forgetSyncedTripId(targetUserId, payload.id);
                 }
               }
             } else if (item.entityType === 'category' && item.operation === 'upsert') {
@@ -442,7 +529,20 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 is_custom: cat.isCustom,
                 color: cat.color,
               });
-              syncErr = error;
+              if (error?.code === '23505') {
+                const { error: updateErr } = await supabase
+                  .from('categories')
+                  .update({
+                    budget_minor: cat.budgetMinor,
+                    is_custom: cat.isCustom,
+                    color: cat.color,
+                  })
+                  .eq('trip_id', cat.tripId)
+                  .eq('name', cat.name);
+                syncErr = updateErr;
+              } else {
+                syncErr = error;
+              }
             } else if (item.entityType === 'member') {
               if (item.operation === 'upsert') {
                 const m = item.payload as Member;
@@ -458,12 +558,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 };
                 const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
                 if (upsertErr) {
-                  // Fallback if remote schema has not yet run 003_member_pay_mode.sql
-                  const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
-                  const { error: fallbackErr } = await supabase
-                    .from('members')
-                    .upsert(withoutPayMode);
-                  syncErr = fallbackErr;
+                  // Fallback only if remote schema lacks pay_mode column
+                  if (/pay_mode/i.test(upsertErr.message ?? '')) {
+                    const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
+                    const { error: fallbackErr } = await supabase
+                      .from('members')
+                      .upsert(withoutPayMode);
+                    syncErr = fallbackErr;
+                  } else {
+                    syncErr = upsertErr;
+                  }
                 }
               } else {
                 const payload = item.payload as { id?: string };
@@ -517,14 +621,18 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                   notes: e.notes ?? null,
                   receipt_url: e.receiptUrl ?? null,
                   split_type: e.splitType,
+                  created_at: e.createdAt,
+                  updated_at: e.updatedAt,
                 });
                 syncErr = error;
                 if (!syncErr) {
-                  await supabase
+                  const { error: delSplitsErr } = await supabase
                     .from('expense_splits')
                     .delete()
                     .eq('expense_id', e.id);
-                  if (Array.isArray(e.splits) && e.splits.length > 0) {
+                  if (delSplitsErr) {
+                    syncErr = delSplitsErr;
+                  } else if (Array.isArray(e.splits) && e.splits.length > 0) {
                     const splitRows = e.splits.map((s) => ({
                       id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
                         s.id
@@ -602,36 +710,195 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               });
               syncErr = error;
             }
-          } catch {
-            continue;
+          } catch (err) {
+            syncErr = {
+              message: err instanceof Error ? err.message : 'Unexpected sync error',
+            };
           }
 
           if (!syncErr) {
             await removeSyncItem(item.id);
+            const entityId = getSyncEntityId(item.payload);
+            if (entityId) {
+              const dupIds = supersededIdsByKey.get(`${item.entityType}:${entityId}`) ?? [];
+              for (const dupId of dupIds) {
+                await removeSyncItem(dupId);
+              }
+            }
             syncedCount += 1;
+          } else {
+            const errMsg = syncErr.message || 'Sync request failed';
+            if (!firstError) firstError = errMsg;
+            failedCount += 1;
+            await updateSyncItemError(item.id, errMsg);
           }
         }
 
+        if (syncedTripIds.length > 0) {
+          markTripsSynced(targetUserId, syncedTripIds);
+        }
+
         const remaining = await getPendingSyncItems(targetUserId);
+        const remainingFailed = remaining.filter((i) => Boolean(i.lastError));
+        const pendingStatusById = new Map<string, 'pending' | 'failed'>();
+        for (const rem of remaining) {
+          const id = getSyncEntityId(rem.payload);
+          if (id && rem.operation === 'upsert') {
+            pendingStatusById.set(id, rem.lastError ? 'failed' : 'pending');
+          }
+        }
+
         setPendingSyncCount(remaining.length);
+        setFailedSyncCount(remainingFailed.length);
+        if (remaining.length === 0) {
+          setLastSyncError(null);
+          setLastSyncedAt(new Date().toISOString());
+        } else if (firstError) {
+          setLastSyncError(firstError);
+        }
+
         setData((prev) => ({
           ...prev,
-          contributions: prev.contributions.map((c) => ({ ...c, syncStatus: 'synced' })),
-          expenses: prev.expenses.map((e) => ({ ...e, syncStatus: 'synced' })),
+          contributions: prev.contributions.map((c) => ({
+            ...c,
+            syncStatus: pendingStatusById.get(c.id) ?? 'synced',
+          })),
+          expenses: prev.expenses.map((e) => ({
+            ...e,
+            syncStatus: pendingStatusById.get(e.id) ?? 'synced',
+          })),
         }));
-        if (options?.notify && syncedCount > 0) {
-          pushToast({
-            title: 'Offline changes synced',
-            description: 'All pending records are up to date.',
-            variant: 'success',
-          });
+
+        if (options?.notify) {
+          if (failedCount > 0) {
+            pushToast({
+              title: `Sync failed (${failedCount} pending)`,
+              description: firstError ?? 'Could not reach Supabase database.',
+              variant: 'error',
+            });
+          } else if (syncedCount > 0) {
+            pushToast({
+              title: 'Offline changes synced',
+              description: 'All pending records are up to date.',
+              variant: 'success',
+            });
+          }
         }
+
+        return { syncedCount, failedCount, lastError: firstError };
       } finally {
         syncInFlightRef.current = false;
         setIsSyncing(false);
       }
     },
     [pushToast]
+  );
+
+  const pullAndMergeCloudData = useCallback(
+    async (
+      targetUserId: string,
+      options?: { localSnapshot?: UserScopedData; profile?: UserProfile }
+    ): Promise<{ ok: boolean; error: string | null }> => {
+      if (
+        !isSupabaseConfigured ||
+        !supabase ||
+        !targetUserId ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        return { ok: false, error: null };
+      }
+
+      const fetchRes = await withTimeout(fetchUserDataWithStatus(targetUserId), 5500, {
+        data: null,
+        error: 'Timed out fetching cloud data.',
+      });
+
+      if (!fetchRes.data) {
+        if (fetchRes.error) {
+          setLastSyncError(fetchRes.error);
+        }
+        return { ok: false, error: fetchRes.error };
+      }
+
+      const remoteData = fetchRes.data;
+      if (remoteData.trips.length > 0) {
+        markTripsSynced(
+          targetUserId,
+          remoteData.trips.map((t) => t.id)
+        );
+      }
+
+      const currentLocal = options?.localSnapshot ?? dataRef.current;
+      const currentQueue = await withTimeout(getPendingSyncItems(targetUserId), 1500, []);
+
+      // Safely migrate any local trips/records owned by this account that aren't on Supabase yet
+      const migrationItems = buildMigrationQueueForUnsyncedLocalData(
+        remoteData,
+        currentLocal,
+        currentQueue,
+        targetUserId
+      );
+      if (migrationItems.length > 0) {
+        await savePreSyncBackup(targetUserId, currentLocal, currentQueue);
+        for (const item of migrationItems) {
+          await enqueueSyncItem(item);
+        }
+        await flushSyncQueueForUser(targetUserId, {
+          notify: false,
+          profile: options?.profile,
+          localSnapshot: currentLocal,
+        });
+        const refreshedAfterMigration = await withTimeout(
+          fetchUserDataWithStatus(targetUserId),
+          5500,
+          { data: null, error: null }
+        );
+        if (refreshedAfterMigration.data) {
+          markTripsSynced(
+            targetUserId,
+            refreshedAfterMigration.data.trips.map((t) => t.id)
+          );
+          const remainingAfterMigration = await withTimeout(
+            getPendingSyncItems(targetUserId),
+            1500,
+            []
+          );
+          setPendingSyncCount(remainingAfterMigration.length);
+          setFailedSyncCount(
+            remainingAfterMigration.filter((i) => Boolean(i.lastError)).length
+          );
+          const merged = mergeRemoteAndLocalData(
+            refreshedAfterMigration.data,
+            currentLocal,
+            remainingAfterMigration,
+            targetUserId
+          );
+          setData(merged);
+          if (remainingAfterMigration.length === 0) {
+            setLastSyncError(null);
+            setLastSyncedAt(new Date().toISOString());
+          }
+          return { ok: true, error: null };
+        }
+      }
+
+      const remaining = await withTimeout(getPendingSyncItems(targetUserId), 1500, []);
+      setPendingSyncCount(remaining.length);
+      setFailedSyncCount(remaining.filter((i) => Boolean(i.lastError)).length);
+      const merged = mergeRemoteAndLocalData(
+        remoteData,
+        currentLocal,
+        remaining,
+        targetUserId
+      );
+      setData(merged);
+      if (remaining.length === 0) {
+        setLastSyncError(null);
+        setLastSyncedAt(new Date().toISOString());
+      }
+      return { ok: true, error: null };
+    },
+    [flushSyncQueueForUser]
   );
 
   /**
@@ -772,8 +1039,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
       const queue = await withTimeout(getPendingSyncItems(resolvedProfile.id), 1500, []);
       setPendingSyncCount(queue.length);
+      setFailedSyncCount(queue.filter((i) => Boolean(i.lastError)).length);
 
-      // 3. Ensure profile exists in public.users, flush offline mutations, and fetch authoritative Supabase data
+      // 3. Ensure profile exists in public.users, flush offline mutations, and fetch & merge cloud data
       if (isSupabaseConfigured && supabase) {
         try {
           if (typeof navigator === 'undefined' || navigator.onLine) {
@@ -794,22 +1062,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             );
 
             if (queue.length > 0) {
-              await flushSyncQueueForUser(resolvedProfile.id, { notify: false });
+              await flushSyncQueueForUser(resolvedProfile.id, {
+                notify: false,
+                profile: resolvedProfile,
+                localSnapshot: localData,
+              });
             }
-          }
 
-          const remoteData = await withTimeout(fetchUserDataFromSupabase(resolvedProfile.id), 5000, null);
-          const remainingAfterFlush = await withTimeout(getPendingSyncItems(resolvedProfile.id), 1500, []);
-          setPendingSyncCount(remainingAfterFlush.length);
-
-          if (remoteData && (remoteData.trips.length > 0 || remainingAfterFlush.length === 0)) {
-            const mergedActive =
-              localData.activeTripId && remoteData.trips.some((t) => t.id === localData.activeTripId)
-                ? localData.activeTripId
-                : remoteData.activeTripId;
-            setData({
-              ...remoteData,
-              activeTripId: mergedActive,
+            await pullAndMergeCloudData(resolvedProfile.id, {
+              localSnapshot: localData,
+              profile: resolvedProfile,
             });
           }
           lastRemoteRefreshRef.current = Date.now();
@@ -818,7 +1080,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         }
       }
     },
-    [flushSyncQueueForUser]
+    [flushSyncQueueForUser, pullAndMergeCloudData]
   );
 
   const clearSignedOutState = useCallback(() => {
@@ -827,6 +1089,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     setUser(null);
     setData(createEmptyUserData());
     setPendingSyncCount(0);
+    setFailedSyncCount(0);
+    setLastSyncError(null);
+    setLastSyncedAt(null);
     saveLocalSessionUser(null);
   }, []);
 
@@ -923,18 +1188,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const now = Date.now();
       if (now - lastRemoteRefreshRef.current < 15_000) return;
       lastRemoteRefreshRef.current = now;
-      await flushSyncQueueForUser(user.id, { notify: false });
-      const remoteData = await withTimeout(fetchUserDataFromSupabase(user.id), 4500, null);
-      const remaining = await withTimeout(getPendingSyncItems(user.id), 1500, []);
-      if (remoteData && (remoteData.trips.length > 0 || remaining.length === 0)) {
-        setData((prev) => ({
-          ...remoteData,
-          activeTripId:
-            prev.activeTripId && remoteData.trips.some((t) => t.id === prev.activeTripId)
-              ? prev.activeTripId
-              : remoteData.activeTripId,
-        }));
-      }
+      await flushSyncQueueForUser(user.id, { notify: false, profile: user });
+      await pullAndMergeCloudData(user.id, { profile: user });
     };
     window.addEventListener('focus', refreshOnResume);
     document.addEventListener('visibilitychange', refreshOnResume);
@@ -942,7 +1197,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       window.removeEventListener('focus', refreshOnResume);
       document.removeEventListener('visibilitychange', refreshOnResume);
     };
-  }, [flushSyncQueueForUser, sessionKind, user]);
+  }, [flushSyncQueueForUser, pullAndMergeCloudData, sessionKind, user]);
 
   // Persist authenticated users' data into their own user-namespaced storage
   useEffect(() => {
@@ -956,8 +1211,22 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const syncNow = useCallback(async () => {
     if (sessionKind !== 'authenticated' || !user) return;
-    await flushSyncQueueForUser(user.id, { notify: true });
-  }, [flushSyncQueueForUser, sessionKind, user]);
+    const flushRes = await flushSyncQueueForUser(user.id, { notify: true, profile: user });
+    const pullRes = await pullAndMergeCloudData(user.id, { profile: user });
+    if (flushRes.failedCount === 0 && !pullRes.ok && pullRes.error) {
+      pushToast({
+        title: 'Cloud refresh failed',
+        description: pullRes.error,
+        variant: 'error',
+      });
+    } else if (flushRes.syncedCount === 0 && flushRes.failedCount === 0 && pullRes.ok) {
+      pushToast({
+        title: 'Synced with cloud',
+        description: 'Latest trips and expenses are up to date.',
+        variant: 'success',
+      });
+    }
+  }, [flushSyncQueueForUser, pullAndMergeCloudData, pushToast, sessionKind, user]);
 
   // Listen for browser online / offline events
   useEffect(() => {
@@ -996,11 +1265,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       });
       const queue = await getPendingSyncItems(user.id);
       setPendingSyncCount(queue.length);
+      setFailedSyncCount(queue.filter((i) => Boolean(i.lastError)).length);
 
       if (typeof navigator === 'undefined' || navigator.onLine) {
         if (autoSyncTimerRef.current) clearTimeout(autoSyncTimerRef.current);
         autoSyncTimerRef.current = setTimeout(() => {
-          void flushSyncQueueForUser(user.id, { notify: false });
+          void flushSyncQueueForUser(user.id, { notify: false, profile: user });
         }, 300);
       }
     },
@@ -1683,7 +1953,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...input,
         id: generateId('contrib'),
         createdAt: new Date().toISOString(),
-        syncStatus: navigator.onLine ? 'synced' : 'pending',
+        syncStatus: 'pending',
       };
       const memberName = data.members.find((m) => m.id === input.memberId)?.fullName ?? 'Member';
       const log = appendLog(
@@ -1774,7 +2044,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         splits,
         createdAt: now,
         updatedAt: now,
-        syncStatus: navigator.onLine ? 'synced' : 'pending',
+        syncStatus: 'pending',
       };
       const log = appendLog(input.tripId, 'expense', 'added', `Added expense "${record.title}"`);
       setData((prev) => ({
@@ -2207,13 +2477,21 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           user.id
         );
         setData(normalized);
+        normalized.trips.forEach((t) => void queueMutation('trip', 'upsert', t));
+        normalized.categories.forEach((c) => void queueMutation('category', 'upsert', c));
+        normalized.members.forEach((m) => void queueMutation('member', 'upsert', m));
+        normalized.contributions.forEach((c) => void queueMutation('contribution', 'upsert', c));
+        normalized.expenses.forEach((e) => void queueMutation('expense', 'upsert', e));
+        normalized.settlements.forEach((s) => void queueMutation('settlement', 'upsert', s));
+        normalized.sharedReports.forEach((r) => void queueMutation('share', 'upsert', r));
+        normalized.activityLogs.forEach((l) => void queueMutation('activity', 'upsert', l));
         pushToast({ title: 'Backup restored', variant: 'success' });
         return { ok: true };
       } catch {
         return { ok: false, error: 'Could not parse JSON backup file.' };
       }
     },
-    [pushToast, sessionKind, user]
+    [pushToast, queueMutation, sessionKind, user]
   );
 
   useEffect(() => {
@@ -2224,6 +2502,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     isReady,
     isOnline,
     pendingSyncCount,
+    failedSyncCount,
+    lastSyncError,
+    lastSyncedAt,
     isSyncing,
     theme,
     toggleTheme,

@@ -32,12 +32,26 @@ export interface OfflineSyncItem {
   operation: 'upsert' | 'delete';
   payload: unknown;
   createdAt: string;
+  entityKey?: string;
+  retryCount?: number;
+  lastError?: string;
+  lastAttemptAt?: string;
+}
+
+export interface PreSyncBackupSnapshot {
+  savedAt: string;
+  userId: string;
+  data: UserScopedData;
+  pendingQueue: OfflineSyncItem[];
 }
 
 const DB_NAME = 'triple-ledger-db';
 const DB_VERSION = 2;
 const LOCAL_SESSION_KEY = 'triple_ledger_local_session_v2';
 const LEGACY_BACKUP_KEY = 'triple_ledger_backup';
+const LOCAL_SYNC_QUEUE_KEY = 'triple_ledger_sync_queue_v1';
+const PRE_SYNC_BACKUP_PREFIX = 'triple_ledger_pre_sync_backup:';
+const SYNCED_TRIPS_PREFIX = 'triple_ledger_synced_trips:';
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
 
@@ -276,24 +290,119 @@ export function saveLocalSessionUser(user: UserProfile | null): void {
   }
 }
 
-export async function enqueueSyncItem(item: OfflineSyncItem): Promise<void> {
-  if (!item.userId) return;
-  try {
-    const db = await getDb();
-    await db.put('syncQueue', item);
-  } catch {
-    // noop
-  }
+export function getSyncEntityId(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const id = (payload as { id?: unknown }).id;
+  return typeof id === 'string' && id.trim() ? id.trim() : null;
 }
 
-export async function getPendingSyncItems(userId?: string): Promise<OfflineSyncItem[]> {
+export function getSyncEntityKey(
+  item: Pick<OfflineSyncItem, 'userId' | 'entityType' | 'payload'>
+): string | null {
+  const entityId = getSyncEntityId(item.payload);
+  if (!item.userId || !entityId) return null;
+  return `${item.userId}:${item.entityType}:${entityId}`;
+}
+
+function readLocalSyncQueue(): OfflineSyncItem[] {
   try {
-    const db = await getDb();
-    const all = (await db.getAll('syncQueue')) as OfflineSyncItem[];
-    return userId ? all.filter((i) => i.userId === userId) : all;
+    const raw = localStorage.getItem(LOCAL_SYNC_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as OfflineSyncItem[]) : [];
   } catch {
     return [];
   }
+}
+
+function writeLocalSyncQueue(items: OfflineSyncItem[]): void {
+  try {
+    localStorage.setItem(LOCAL_SYNC_QUEUE_KEY, JSON.stringify(items));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function readAllRawSyncItems(): Promise<{ items: OfflineSyncItem[]; fromIdb: boolean }> {
+  try {
+    const db = await getDb();
+    const all = (await db.getAll('syncQueue')) as OfflineSyncItem[];
+    return { items: all, fromIdb: true };
+  } catch {
+    return { items: readLocalSyncQueue(), fromIdb: false };
+  }
+}
+
+/**
+ * Enqueues a mutation into the per-user offline sync queue while coalescing
+ * redundant pending operations for the same entity to prevent duplicate writes.
+ */
+export async function enqueueSyncItem(item: OfflineSyncItem): Promise<void> {
+  if (!item.userId) return;
+  const entityKey = item.entityKey ?? getSyncEntityKey(item) ?? undefined;
+  const normalizedItem: OfflineSyncItem = {
+    ...item,
+    entityKey,
+    retryCount: 0,
+    lastError: undefined,
+    lastAttemptAt: undefined,
+  };
+
+  const { items, fromIdb } = await readAllRawSyncItems();
+  const supersededIds = entityKey
+    ? items
+        .filter((existing) => (existing.entityKey ?? getSyncEntityKey(existing)) === entityKey)
+        .map((existing) => existing.id)
+    : [];
+
+  if (fromIdb) {
+    try {
+      const db = await getDb();
+      const tx = db.transaction('syncQueue', 'readwrite');
+      for (const oldId of supersededIds) {
+        await tx.store.delete(oldId);
+      }
+      await tx.store.put(normalizedItem);
+      await tx.done;
+      return;
+    } catch {
+      // Fall through to localStorage fallback
+    }
+  }
+
+  const next = items.filter((existing) => !supersededIds.includes(existing.id));
+  next.push(normalizedItem);
+  writeLocalSyncQueue(next);
+}
+
+export async function getPendingSyncItems(userId?: string): Promise<OfflineSyncItem[]> {
+  const { items } = await readAllRawSyncItems();
+  return userId ? items.filter((i) => i.userId === userId) : items;
+}
+
+export async function updateSyncItemError(id: string, errorMessage: string): Promise<void> {
+  const { items, fromIdb } = await readAllRawSyncItems();
+  const existing = items.find((i) => i.id === id);
+  if (!existing) return;
+
+  const updated: OfflineSyncItem = {
+    ...existing,
+    retryCount: (existing.retryCount ?? 0) + 1,
+    lastError: errorMessage,
+    lastAttemptAt: new Date().toISOString(),
+  };
+
+  if (fromIdb) {
+    try {
+      const db = await getDb();
+      await db.put('syncQueue', updated);
+      return;
+    } catch {
+      // fall through
+    }
+  }
+
+  writeLocalSyncQueue(items.map((i) => (i.id === id ? updated : i)));
 }
 
 export async function removeSyncItem(id: string): Promise<void> {
@@ -301,8 +410,341 @@ export async function removeSyncItem(id: string): Promise<void> {
     const db = await getDb();
     await db.delete('syncQueue', id);
   } catch {
-    // noop
+    // fallback below
   }
+  const local = readLocalSyncQueue();
+  if (local.some((i) => i.id === id)) {
+    writeLocalSyncQueue(local.filter((i) => i.id !== id));
+  }
+}
+
+export function loadSyncedTripIds(userId: string): Set<string> {
+  if (!userId) return new Set();
+  try {
+    const raw = localStorage.getItem(`${SYNCED_TRIPS_PREFIX}${userId}`);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function markTripsSynced(userId: string, tripIds: string[]): void {
+  if (!userId || tripIds.length === 0) return;
+  try {
+    const existing = loadSyncedTripIds(userId);
+    tripIds.forEach((id) => existing.add(id));
+    localStorage.setItem(`${SYNCED_TRIPS_PREFIX}${userId}`, JSON.stringify(Array.from(existing)));
+  } catch {
+    // ignore
+  }
+}
+
+export function forgetSyncedTripId(userId: string, tripId: string): void {
+  if (!userId || !tripId) return;
+  try {
+    const existing = loadSyncedTripIds(userId);
+    if (!existing.delete(tripId)) return;
+    localStorage.setItem(`${SYNCED_TRIPS_PREFIX}${userId}`, JSON.stringify(Array.from(existing)));
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Saves a non-destructive snapshot of local unsynchronized user data prior to
+ * cloud migration or sync. Never overwrites a non-empty backup with empty state.
+ */
+export async function savePreSyncBackup(
+  userId: string,
+  data: UserScopedData,
+  pendingQueue: OfflineSyncItem[]
+): Promise<void> {
+  if (!userId) return;
+  const clean = sanitizeUserScopedData(data, userId);
+  if (clean.trips.length === 0 && pendingQueue.length === 0) return;
+
+  const snapshot: PreSyncBackupSnapshot = {
+    savedAt: new Date().toISOString(),
+    userId,
+    data: clean,
+    pendingQueue,
+  };
+  try {
+    const db = await getDb();
+    await db.put('state', snapshot, `pre_sync_backup:${userId}`);
+  } catch {
+    // fallback below
+  }
+  try {
+    localStorage.setItem(`${PRE_SYNC_BACKUP_PREFIX}${userId}`, JSON.stringify(snapshot));
+  } catch {
+    // ignore storage quota overflow
+  }
+}
+
+export async function loadPreSyncBackup(userId: string): Promise<PreSyncBackupSnapshot | null> {
+  if (!userId) return null;
+  try {
+    const db = await getDb();
+    const snap = (await db.get('state', `pre_sync_backup:${userId}`)) as PreSyncBackupSnapshot | undefined;
+    if (snap?.userId === userId) return snap;
+  } catch {
+    // fallback below
+  }
+  try {
+    const raw = localStorage.getItem(`${PRE_SYNC_BACKUP_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PreSyncBackupSnapshot;
+    return parsed?.userId === userId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Detects local trips owned by `userId` (and all of their child records) that do not yet
+ * exist in Supabase and are not already queued for upsert or deletion, so existing
+ * offline/mobile trips safely migrate to the cloud on login.
+ */
+export function buildMigrationQueueForUnsyncedLocalData(
+  remoteData: UserScopedData,
+  localData: UserScopedData,
+  pendingQueue: OfflineSyncItem[],
+  userId: string,
+  previouslySyncedTripIds: Set<string> = loadSyncedTripIds(userId)
+): OfflineSyncItem[] {
+  if (!userId || localData.trips.length === 0) return [];
+
+  const remoteTripIds = new Set(remoteData.trips.map((t) => t.id));
+  const pendingDeletedTripIds = new Set(
+    pendingQueue
+      .filter((item) => item.entityType === 'trip' && item.operation === 'delete')
+      .map((item) => getSyncEntityId(item.payload))
+      .filter((id): id is string => Boolean(id))
+  );
+  const queuedKeys = new Set(
+    pendingQueue
+      .map((item) => item.entityKey ?? getSyncEntityKey(item))
+      .filter((k): k is string => Boolean(k))
+  );
+
+  const unsyncedTrips = localData.trips.filter(
+    (t) =>
+      t.organizerId === userId &&
+      !remoteTripIds.has(t.id) &&
+      !pendingDeletedTripIds.has(t.id) &&
+      !previouslySyncedTripIds.has(t.id)
+  );
+
+  if (unsyncedTrips.length === 0) return [];
+
+  const unsyncedTripIds = new Set(unsyncedTrips.map((t) => t.id));
+  const now = new Date().toISOString();
+  const toQueue: OfflineSyncItem[] = [];
+
+  const pushIfMissing = (
+    entityType: OfflineSyncItem['entityType'],
+    id: string,
+    payload: unknown
+  ) => {
+    const entityKey = `${userId}:${entityType}:${id}`;
+    if (queuedKeys.has(entityKey)) return;
+    queuedKeys.add(entityKey);
+    toQueue.push({
+      id: `migrate-${entityType}-${id}`,
+      userId,
+      entityType,
+      operation: 'upsert',
+      payload,
+      createdAt: now,
+      entityKey,
+    });
+  };
+
+  unsyncedTrips.forEach((t) => pushIfMissing('trip', t.id, t));
+  localData.categories
+    .filter((c) => unsyncedTripIds.has(c.tripId))
+    .forEach((c) => pushIfMissing('category', c.id, c));
+  localData.members
+    .filter((m) => unsyncedTripIds.has(m.tripId))
+    .forEach((m) => pushIfMissing('member', m.id, m));
+  localData.contributions
+    .filter((c) => unsyncedTripIds.has(c.tripId))
+    .forEach((c) => pushIfMissing('contribution', c.id, c));
+  localData.expenses
+    .filter((e) => unsyncedTripIds.has(e.tripId))
+    .forEach((e) => pushIfMissing('expense', e.id, e));
+  localData.settlements
+    .filter((s) => unsyncedTripIds.has(s.tripId))
+    .forEach((s) => pushIfMissing('settlement', s.id, s));
+  localData.sharedReports
+    .filter((r) => unsyncedTripIds.has(r.tripId))
+    .forEach((r) => pushIfMissing('share', r.id, r));
+  localData.activityLogs
+    .filter((l) => unsyncedTripIds.has(l.tripId))
+    .forEach((l) => pushIfMissing('activity', l.id, l));
+
+  return toQueue;
+}
+
+function mergeEntityArray<T extends { id: string }>(
+  remoteItems: T[],
+  pendingUpserts: T[],
+  pendingDeleteIds: Set<string>
+): T[] {
+  const byId = new Map<string, T>();
+  for (const item of remoteItems) {
+    if (!pendingDeleteIds.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  for (const item of pendingUpserts) {
+    if (!pendingDeleteIds.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values());
+}
+
+/**
+ * Merges authoritative cloud data with any remaining pending/unsynchronized local records
+ * so neither remote cloud trips nor offline/pending local edits are lost.
+ */
+export function mergeRemoteAndLocalData(
+  remoteData: UserScopedData,
+  localData: UserScopedData,
+  pendingQueue: OfflineSyncItem[],
+  userId: string,
+  previouslySyncedTripIds: Set<string> = loadSyncedTripIds(userId)
+): UserScopedData {
+  const pendingUpsertByType = new Map<OfflineSyncItem['entityType'], unknown[]>();
+  const pendingDeleteByType = new Map<OfflineSyncItem['entityType'], Set<string>>();
+  const pendingStatusById = new Map<string, 'pending' | 'failed'>();
+
+  for (const item of pendingQueue) {
+    const id = getSyncEntityId(item.payload);
+    if (item.operation === 'upsert') {
+      const list = pendingUpsertByType.get(item.entityType) ?? [];
+      list.push(item.payload);
+      pendingUpsertByType.set(item.entityType, list);
+      if (id) {
+        pendingStatusById.set(id, item.lastError ? 'failed' : 'pending');
+      }
+    } else if (id) {
+      const set = pendingDeleteByType.get(item.entityType) ?? new Set<string>();
+      set.add(id);
+      pendingDeleteByType.set(item.entityType, set);
+    }
+  }
+
+  const deletedTripIds = pendingDeleteByType.get('trip') ?? new Set<string>();
+  const remoteTripIds = new Set(remoteData.trips.map((t) => t.id));
+  const unsyncedLocalTrips = localData.trips.filter(
+    (t) =>
+      t.organizerId === userId &&
+      !remoteTripIds.has(t.id) &&
+      !deletedTripIds.has(t.id) &&
+      !previouslySyncedTripIds.has(t.id)
+  );
+  const unsyncedTripIds = new Set(unsyncedLocalTrips.map((t) => t.id));
+
+  const trips = mergeEntityArray(
+    remoteData.trips,
+    [...(pendingUpsertByType.get('trip') as Trip[] | undefined ?? []), ...unsyncedLocalTrips],
+    deletedTripIds
+  );
+
+  const categories = mergeEntityArray(
+    remoteData.categories,
+    [
+      ...(pendingUpsertByType.get('category') as Category[] | undefined ?? []),
+      ...localData.categories.filter((c) => unsyncedTripIds.has(c.tripId)),
+    ],
+    pendingDeleteByType.get('category') ?? new Set()
+  );
+
+  const members = mergeEntityArray(
+    remoteData.members,
+    [
+      ...(pendingUpsertByType.get('member') as Member[] | undefined ?? []),
+      ...localData.members.filter((m) => unsyncedTripIds.has(m.tripId)),
+    ],
+    pendingDeleteByType.get('member') ?? new Set()
+  );
+
+  const contributions: Contribution[] = mergeEntityArray(
+    remoteData.contributions,
+    [
+      ...(pendingUpsertByType.get('contribution') as Contribution[] | undefined ?? []),
+      ...localData.contributions.filter((c) => unsyncedTripIds.has(c.tripId)),
+    ],
+    pendingDeleteByType.get('contribution') ?? new Set()
+  ).map((c) => ({
+    ...c,
+    syncStatus: pendingStatusById.get(c.id) ?? ('synced' as const),
+  }));
+
+  const expenses: Expense[] = mergeEntityArray(
+    remoteData.expenses,
+    [
+      ...(pendingUpsertByType.get('expense') as Expense[] | undefined ?? []),
+      ...localData.expenses.filter((e) => unsyncedTripIds.has(e.tripId)),
+    ],
+    pendingDeleteByType.get('expense') ?? new Set()
+  ).map((e) => ({
+    ...e,
+    syncStatus: pendingStatusById.get(e.id) ?? ('synced' as const),
+  }));
+
+  const settlements = mergeEntityArray(
+    remoteData.settlements,
+    [
+      ...(pendingUpsertByType.get('settlement') as SettlementRecord[] | undefined ?? []),
+      ...localData.settlements.filter((s) => unsyncedTripIds.has(s.tripId)),
+    ],
+    pendingDeleteByType.get('settlement') ?? new Set()
+  );
+
+  const sharedReports = mergeEntityArray(
+    remoteData.sharedReports,
+    [
+      ...(pendingUpsertByType.get('share') as SharedReport[] | undefined ?? []),
+      ...localData.sharedReports.filter((r) => unsyncedTripIds.has(r.tripId)),
+    ],
+    pendingDeleteByType.get('share') ?? new Set()
+  );
+
+  const activityLogs = mergeEntityArray(
+    remoteData.activityLogs,
+    [
+      ...(pendingUpsertByType.get('activity') as ActivityLog[] | undefined ?? []),
+      ...localData.activityLogs.filter((l) => unsyncedTripIds.has(l.tripId)),
+    ],
+    pendingDeleteByType.get('activity') ?? new Set()
+  );
+
+  const preferredActive =
+    localData.activeTripId && trips.some((t) => t.id === localData.activeTripId)
+      ? localData.activeTripId
+      : remoteData.activeTripId;
+
+  return sanitizeUserScopedData(
+    {
+      trips,
+      categories,
+      members,
+      contributions,
+      expenses,
+      settlements,
+      sharedReports,
+      activityLogs,
+      activeTripId: preferredActive,
+      lastUpdatedAt: new Date().toISOString(),
+    },
+    userId
+  );
 }
 
 export async function clearAllOfflineData(): Promise<void> {
@@ -316,10 +758,16 @@ export async function clearAllOfflineData(): Promise<void> {
   try {
     localStorage.removeItem(LEGACY_BACKUP_KEY);
     localStorage.removeItem(LOCAL_SESSION_KEY);
+    localStorage.removeItem(LOCAL_SYNC_QUEUE_KEY);
     const keysToDelete: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && k.startsWith('triple_ledger_user_state:')) {
+      if (
+        k &&
+        (k.startsWith('triple_ledger_user_state:') ||
+          k.startsWith(PRE_SYNC_BACKUP_PREFIX) ||
+          k.startsWith(SYNCED_TRIPS_PREFIX))
+      ) {
         keysToDelete.push(k);
       }
     }
