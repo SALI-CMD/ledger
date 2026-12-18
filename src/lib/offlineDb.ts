@@ -9,6 +9,7 @@ import type {
   SettlementRecord,
   SharedReport,
   Trip,
+  TripInvitation,
   UserProfile,
 } from '@/types';
 
@@ -20,6 +21,7 @@ export interface UserScopedData {
   expenses: Expense[];
   settlements: SettlementRecord[];
   sharedReports: SharedReport[];
+  tripInvitations: TripInvitation[];
   activityLogs: ActivityLog[];
   activeTripId: string | null;
   lastUpdatedAt: string;
@@ -28,7 +30,16 @@ export interface UserScopedData {
 export interface OfflineSyncItem {
   id: string;
   userId: string;
-  entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'category' | 'settlement' | 'share' | 'activity';
+  entityType:
+    | 'trip'
+    | 'member'
+    | 'contribution'
+    | 'expense'
+    | 'category'
+    | 'settlement'
+    | 'share'
+    | 'invitation'
+    | 'activity';
   operation: 'upsert' | 'delete';
   payload: unknown;
   createdAt: string;
@@ -93,6 +104,7 @@ export function createEmptyUserData(): UserScopedData {
     expenses: [],
     settlements: [],
     sharedReports: [],
+    tripInvitations: [],
     activityLogs: [],
     activeTripId: null,
     lastUpdatedAt: new Date().toISOString(),
@@ -196,7 +208,14 @@ export function sanitizeUserScopedData(
 ): UserScopedData {
   if (!raw || !userId) return createEmptyUserData();
 
-  const trips = (raw.trips ?? []).filter((t) => t.organizerId === userId);
+  const joinedTripIds = new Set(
+    (raw.members ?? [])
+      .filter((m) => m.userId === userId)
+      .map((m) => m.tripId)
+  );
+  const trips = (raw.trips ?? []).filter(
+    (t) => t.organizerId === userId || joinedTripIds.has(t.id)
+  );
   const tripIds = new Set(trips.map((t) => t.id));
   const expenses = (raw.expenses ?? []).filter((e) => tripIds.has(e.tripId));
 
@@ -213,6 +232,7 @@ export function sanitizeUserScopedData(
     expenses,
     settlements: (raw.settlements ?? []).filter((s) => tripIds.has(s.tripId)),
     sharedReports: (raw.sharedReports ?? []).filter((r) => tripIds.has(r.tripId)),
+    tripInvitations: (raw.tripInvitations ?? []).filter((inv) => tripIds.has(inv.tripId)),
     activityLogs: (raw.activityLogs ?? []).filter((l) => tripIds.has(l.tripId)),
     activeTripId: validActive,
     lastUpdatedAt: raw.lastUpdatedAt ?? new Date().toISOString(),
@@ -582,6 +602,9 @@ export function buildMigrationQueueForUnsyncedLocalData(
   localData.sharedReports
     .filter((r) => unsyncedTripIds.has(r.tripId))
     .forEach((r) => pushIfMissing('share', r.id, r));
+  (localData.tripInvitations ?? [])
+    .filter((inv) => unsyncedTripIds.has(inv.tripId))
+    .forEach((inv) => pushIfMissing('invitation', inv.id, inv));
   localData.activityLogs
     .filter((l) => unsyncedTripIds.has(l.tripId))
     .forEach((l) => pushIfMissing('activity', l.id, l));
@@ -716,6 +739,15 @@ export function mergeRemoteAndLocalData(
     pendingDeleteByType.get('share') ?? new Set()
   );
 
+  const tripInvitations = mergeEntityArray(
+    remoteData.tripInvitations ?? [],
+    [
+      ...(pendingUpsertByType.get('invitation') as TripInvitation[] | undefined ?? []),
+      ...(localData.tripInvitations ?? []).filter((inv) => unsyncedTripIds.has(inv.tripId)),
+    ],
+    pendingDeleteByType.get('invitation') ?? new Set()
+  );
+
   const activityLogs = mergeEntityArray(
     remoteData.activityLogs,
     [
@@ -739,6 +771,7 @@ export function mergeRemoteAndLocalData(
       expenses,
       settlements,
       sharedReports,
+      tripInvitations,
       activityLogs,
       activeTripId: preferredActive,
       lastUpdatedAt: new Date().toISOString(),

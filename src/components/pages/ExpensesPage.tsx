@@ -33,6 +33,7 @@ interface ExpensesPageProps {
 export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps) {
   const {
     activeTrip,
+    canEditExpense,
     tripCategories,
     tripExpenses,
     tripMembers,
@@ -289,6 +290,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                               {exp.splitType.replace('_', ' ')} (
                               {isSharedEqualExpense(exp) ? tripMembers.length : exp.splits.length}{' '}
                               members)
+                              {exp.createdByName ? ` · Added by ${exp.createdByName}` : ''}
                             </p>
                             {exp.notes && (
                               <p className="text-xs text-[var(--muted-foreground)]">
@@ -319,15 +321,17 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
 
                           {!isReadOnly && (
                             <div className="flex items-center gap-1">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => onEditExpense(exp)}
-                                title="Edit expense"
-                                className="min-h-[40px] min-w-[40px]"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </Button>
+                              {canEditExpense(exp) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => onEditExpense(exp)}
+                                  title="Edit expense"
+                                  className="min-h-[40px] min-w-[40px]"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                               <Button
                                 size="sm"
                                 variant="ghost"
@@ -337,15 +341,17 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="text-red-600 min-h-[40px] min-w-[40px]"
-                                onClick={() => setConfirmDelete(exp)}
-                                title="Delete expense"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </Button>
+                              {canEditExpense(exp) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-red-600 min-h-[40px] min-w-[40px]"
+                                  onClick={() => setConfirmDelete(exp)}
+                                  title="Delete expense"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              )}
                             </div>
                           )}
                         </div>

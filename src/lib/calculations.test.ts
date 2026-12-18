@@ -7,6 +7,7 @@ import {
   getMemberExpenseUsageCount,
   getMemberExplicitExpenseUsageCount,
   recalculateSharedExpenseSplits,
+  resolveTripRole,
 } from './calculations';
 import { formatCurrency, toMinorUnits } from './currency';
 import type { Category, Contribution, Expense, Member, SettlementRecord, Trip } from '@/types';
@@ -512,5 +513,18 @@ describe('TripLedger Financial Calculations', () => {
     const shares = summary.memberSummaries.map((m) => m.allocatedExpenseShareMinor);
     expect(shares).toEqual([667, 667, 666]);
     expect(shares.reduce((a, b) => a + b, 0)).toBe(2000);
+  });
+
+  it('resolves trip roles correctly for organizer, linked admin member, linked member, and guest', () => {
+    const members: Member[] = [
+      { id: 'm-1', tripId: 'trip-kerala', userId: 'user-admin', role: 'admin', fullName: 'Co-Admin', expectedContributionMinor: 0, createdAt: '' },
+      { id: 'm-2', tripId: 'trip-kerala', userId: 'user-member', role: 'member', fullName: 'Friend', expectedContributionMinor: 0, createdAt: '' },
+      { id: 'm-3', tripId: 'trip-kerala', fullName: 'Unlinked', expectedContributionMinor: 0, createdAt: '' },
+    ];
+
+    expect(resolveTripRole(baseTrip, members, 'org-1')).toBe('admin');
+    expect(resolveTripRole(baseTrip, members, 'user-admin')).toBe('admin');
+    expect(resolveTripRole(baseTrip, members, 'user-member')).toBe('member');
+    expect(resolveTripRole(baseTrip, members, undefined)).toBe('member');
   });
 });

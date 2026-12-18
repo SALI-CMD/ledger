@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import { AuthScreen } from '@/components/auth/AuthScreen';
 import { AppShell, type NavTab } from '@/components/layout/AppShell';
+import { ActivityHistoryModal } from '@/components/modals/ActivityHistoryModal';
 import { AddExpenseModal } from '@/components/modals/AddExpenseModal';
 import { AddMemberModal } from '@/components/modals/AddMemberModal';
+import { JoinTripModal } from '@/components/modals/JoinTripModal';
 import { QuickActionsModal } from '@/components/modals/QuickActionsModal';
+import { ShareTripModal } from '@/components/modals/ShareTripModal';
 import { TripFormModal } from '@/components/modals/TripFormModal';
 import { TripSwitcherModal } from '@/components/modals/TripSwitcherModal';
 import { ContributionsPage } from '@/components/pages/ContributionsPage';
@@ -18,7 +21,7 @@ import { TripLedgerProvider, useTripLedger } from '@/context/TripLedgerContext';
 import type { Expense, Member, Trip } from '@/types';
 
 function MainApp() {
-  const { isReady, user, isPasswordRecovery } = useTripLedger();
+  const { isReady, user, isPasswordRecovery, activeTrip, pendingInviteToken } = useTripLedger();
 
   const [shareToken, setShareToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -30,6 +33,9 @@ function MainApp() {
   // Modals
   const [quickActionsOpen, setQuickActionsOpen] = useState(false);
   const [tripSwitcherOpen, setTripSwitcherOpen] = useState(false);
+  const [joinTripOpen, setJoinTripOpen] = useState(false);
+  const [shareTripTarget, setShareTripTarget] = useState<Trip | null>(null);
+  const [activityModalOpen, setActivityModalOpen] = useState(false);
 
   const [tripFormOpen, setTripFormOpen] = useState(false);
   const [editingTrip, setEditingTrip] = useState<Trip | null>(null);
@@ -39,6 +45,12 @@ function MainApp() {
 
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+
+  useEffect(() => {
+    if (user && !isPasswordRecovery && pendingInviteToken) {
+      setJoinTripOpen(true);
+    }
+  }, [user, isPasswordRecovery, pendingInviteToken]);
 
   useEffect(() => {
     const handlePop = () => {
@@ -134,11 +146,21 @@ function MainApp() {
             onAddMember={openAddMember}
             onViewReport={() => setActiveTab('reports')}
             onCreateTrip={openCreateTrip}
+            onJoinTrip={() => setJoinTripOpen(true)}
+            onShareTrip={() => {
+              if (activeTrip) setShareTripTarget(activeTrip);
+            }}
+            onOpenActivityHistory={() => setActivityModalOpen(true)}
             onOpenExpenses={() => setActiveTab('expenses')}
           />
         )}
         {activeTab === 'trips' && (
-          <TripsPage onCreateTrip={openCreateTrip} onEditTrip={openEditTrip} />
+          <TripsPage
+            onCreateTrip={openCreateTrip}
+            onEditTrip={openEditTrip}
+            onJoinTrip={() => setJoinTripOpen(true)}
+            onShareTrip={(t) => setShareTripTarget(t)}
+          />
         )}
         {activeTab === 'members' && (
           <ContributionsPage
@@ -168,7 +190,24 @@ function MainApp() {
         open={tripSwitcherOpen}
         onOpenChange={setTripSwitcherOpen}
         onCreateTrip={openCreateTrip}
+        onJoinTrip={() => setJoinTripOpen(true)}
         onManageTrips={() => setActiveTab('trips')}
+      />
+      <ShareTripModal
+        open={Boolean(shareTripTarget)}
+        onOpenChange={(open) => {
+          if (!open) setShareTripTarget(null);
+        }}
+        trip={shareTripTarget}
+      />
+      <JoinTripModal
+        open={joinTripOpen}
+        onOpenChange={setJoinTripOpen}
+        onJoined={() => setActiveTab('home')}
+      />
+      <ActivityHistoryModal
+        open={activityModalOpen}
+        onOpenChange={setActivityModalOpen}
       />
       <TripFormModal
         open={tripFormOpen}

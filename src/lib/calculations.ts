@@ -9,9 +9,24 @@ import type {
   SettlementRecord,
   Trip,
   TripFinancialSummary,
+  TripRole,
 } from '@/types';
 import { getCategoryMeta } from './constants';
 import { generateId } from './utils';
+
+/**
+ * Resolves the signed-in user's role on a given trip ('admin' or 'member').
+ */
+export function resolveTripRole(
+  trip: Pick<Trip, 'id' | 'organizerId'> | null | undefined,
+  members: Pick<Member, 'tripId' | 'userId' | 'role'>[],
+  userId: string | null | undefined
+): TripRole {
+  if (!trip || !userId) return 'member';
+  if (trip.organizerId === userId) return 'admin';
+  const linked = members.find((m) => m.tripId === trip.id && m.userId === userId);
+  return linked?.role === 'admin' ? 'admin' : 'member';
+}
 
 /**
  * Returns true when an expense is shared equally across all current trip members

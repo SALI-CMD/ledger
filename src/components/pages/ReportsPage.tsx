@@ -31,6 +31,7 @@ import { formatShortDate } from '@/lib/utils';
 export function ReportsPage() {
   const {
     activeTrip,
+    isActiveTripAdmin,
     tripCategories,
     tripMembers,
     tripContributions,
@@ -394,7 +395,7 @@ export function ReportsPage() {
                       <strong className="tabular-nums">{formatCurrency(settledOut, c)}</strong>
                     </div>
                   </div>
-                  {!isReadOnly && m.refundAmountMinor > 0 && (
+                  {!isReadOnly && isActiveTripAdmin && m.refundAmountMinor > 0 && (
                     <Button
                       size="sm"
                       variant="secondary"
@@ -423,7 +424,7 @@ export function ReportsPage() {
                       Mark Paid
                     </Button>
                   )}
-                  {!isReadOnly && m.additionalPayableMinor > 0 && (
+                  {!isReadOnly && isActiveTripAdmin && m.additionalPayableMinor > 0 && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -510,7 +511,7 @@ export function ReportsPage() {
                             : formatCurrency(0, c)}
                       </td>
                       <td className="py-3 pl-2 text-right">
-                        {!isReadOnly && m.refundAmountMinor > 0 && (
+                        {!isReadOnly && isActiveTripAdmin && m.refundAmountMinor > 0 && (
                           <Button
                             size="sm"
                             variant="secondary"
@@ -539,7 +540,7 @@ export function ReportsPage() {
                             Mark Paid
                           </Button>
                         )}
-                        {!isReadOnly && m.additionalPayableMinor > 0 && (
+                        {!isReadOnly && isActiveTripAdmin && m.additionalPayableMinor > 0 && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -583,7 +584,7 @@ export function ReportsPage() {
                       {formatCurrency(st.amountMinor, c)}
                     </strong>
                   </span>
-                  {!isReadOnly && (
+                  {!isReadOnly && isActiveTripAdmin && (
                     <button
                       type="button"
                       onClick={() => deleteSettlement(st.id)}

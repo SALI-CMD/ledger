@@ -351,4 +351,62 @@ describe('Per-user storage isolation & contributions migration', () => {
     expect(merged.trips.map((t) => t.name)).toEqual(['Waynd']);
     expect(merged.members.map((m) => m.fullName)).toEqual(['Sali']);
   });
+
+  it('9. sanitizeUserScopedData retains both owned trips and joined shared trips while dropping unrelated trips', () => {
+    const ownedTrip = makeTrip('trip-owned', 'user-1', 'My Trip');
+    const joinedTrip = makeTrip('trip-joined', 'other-admin', 'Shared Goa');
+    const strangerTrip = makeTrip('trip-stranger', 'stranger', 'Private Trip');
+
+    const raw = {
+      ...createEmptyUserData(),
+      trips: [ownedTrip, joinedTrip, strangerTrip],
+      members: [
+        {
+          id: 'mem-joined',
+          tripId: 'trip-joined',
+          userId: 'user-1',
+          role: 'member' as const,
+          fullName: 'Participant',
+          expectedContributionMinor: 0,
+          createdAt: '2026-12-18T00:00:00Z',
+        },
+        {
+          id: 'mem-stranger',
+          tripId: 'trip-stranger',
+          userId: 'stranger',
+          role: 'admin' as const,
+          fullName: 'Stranger',
+          expectedContributionMinor: 0,
+          createdAt: '2026-12-18T00:00:00Z',
+        },
+      ],
+      tripInvitations: [
+        {
+          id: 'inv-owned',
+          tripId: 'trip-owned',
+          inviteToken: 'tok-1',
+          joinCode: 'TL-111111',
+          createdBy: 'user-1',
+          isActive: true,
+          createdAt: '2026-12-18T00:00:00Z',
+        },
+        {
+          id: 'inv-stranger',
+          tripId: 'trip-stranger',
+          inviteToken: 'tok-2',
+          joinCode: 'TL-222222',
+          createdBy: 'stranger',
+          isActive: true,
+          createdAt: '2026-12-18T00:00:00Z',
+        },
+      ],
+      activeTripId: 'trip-joined',
+    };
+
+    const sanitized = sanitizeUserScopedData(raw, 'user-1');
+    expect(sanitized.trips.map((t) => t.id)).toEqual(['trip-owned', 'trip-joined']);
+    expect(sanitized.members.map((m) => m.id)).toEqual(['mem-joined']);
+    expect(sanitized.tripInvitations.map((inv) => inv.id)).toEqual(['inv-owned']);
+    expect(sanitized.activeTripId).toBe('trip-joined');
+  });
 });

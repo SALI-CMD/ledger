@@ -34,6 +34,8 @@ export function AuthScreen() {
     clearAuthError,
     theme,
     toggleTheme,
+    pendingInvitePreview,
+    dismissPendingInvite,
   } = useTripLedger();
 
   const [tab, setTab] = useState<AuthTab>('login');
@@ -178,6 +180,33 @@ export function AuthScreen() {
             Travel Together. Track Better.
           </p>
         </div>
+
+        {pendingInvitePreview?.valid && pendingInvitePreview.tripName && (
+          <div className="rounded-2xl border border-[#134E3D]/25 bg-[#DCEFE5]/80 p-3.5 text-xs text-[#134E3D] dark:border-[#2D8A6B]/40 dark:bg-[#193229] dark:text-[#BCE3D1]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#134E3D] text-white dark:bg-[#2D8A6B]">
+                  <Link2 className="h-3.5 w-3.5" />
+                </div>
+                <div className="space-y-0.5">
+                  <p className="font-bold text-sm">
+                    Invited to {pendingInvitePreview.tripName}
+                  </p>
+                  <p className="text-[var(--muted-foreground)] dark:text-[#BCE3D1]/80">
+                    Sign in or create an account with email and password to join this shared trip.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={dismissPendingInvite}
+                className="shrink-0 text-[11px] font-semibold underline opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         <Card className="border-[var(--border)] shadow-md">
           <CardContent className="p-5 sm:p-6 space-y-5">

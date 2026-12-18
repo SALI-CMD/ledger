@@ -5,6 +5,7 @@ import {
   calculateTripFinancials,
   getMemberExplicitExpenseUsageCount,
   isSharedEqualExpense,
+  resolveTripRole,
 } from '@/lib/calculations';
 import {
   buildMigrationQueueForUnsyncedLocalData,
@@ -39,11 +40,14 @@ import type {
   Category,
   Contribution,
   Expense,
+  InvitationPreview,
   Member,
   SettlementRecord,
   SharedReport,
   Trip,
   TripFinancialSummary,
+  TripInvitation,
+  TripRole,
   TripStatus,
   UserProfile,
 } from '@/types';
@@ -97,6 +101,10 @@ interface TripLedgerContextValue {
   // Data (strictly scoped to current user)
   trips: Trip[];
   activeTrip: Trip | null;
+  activeTripRole: TripRole;
+  isActiveTripAdmin: boolean;
+  getRoleForTrip: (tripId: string) => TripRole;
+  canEditExpense: (expense: Expense) => boolean;
   setActiveTripId: (id: string) => void;
   activeSummary: TripFinancialSummary | null;
   tripCategories: Category[];
@@ -105,7 +113,21 @@ interface TripLedgerContextValue {
   tripExpenses: Expense[];
   tripSettlements: SettlementRecord[];
   tripSharedReports: SharedReport[];
+  tripInvitations: TripInvitation[];
   tripActivityLogs: ActivityLog[];
+
+  // Invitations & Multi-user joining
+  pendingInviteToken: string | null;
+  pendingInvitePreview: InvitationPreview | null;
+  dismissPendingInvite: () => void;
+  previewTripInvitation: (tokenOrCode: string) => Promise<InvitationPreview>;
+  acceptTripInvitation: (
+    tokenOrCode: string,
+    linkMemberId?: string
+  ) => Promise<{ ok: boolean; tripId?: string; status?: string; error?: string }>;
+  createOrGetTripInvitation: (tripId: string) => TripInvitation | null;
+  regenerateTripInvitation: (tripId: string) => TripInvitation | null;
+  revokeTripInvitation: (invitationId: string) => void;
 
   // Actions - Trips
   createTrip: (input: Omit<Trip, 'id' | 'organizerId' | 'createdAt' | 'updatedAt' | 'archived' | 'readOnly'>) => Trip;
@@ -310,6 +332,54 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
+const PENDING_INVITE_KEY = 'triple_ledger_pending_invite';
+
+function extractInviteCodeOrToken(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  try {
+    if (/^https?:\/\//i.test(trimmed)) {
+      const parsed = new URL(trimmed);
+      return (parsed.searchParams.get('invite') || parsed.searchParams.get('join') || '').trim();
+    }
+  } catch {
+    // treat as raw code/token
+  }
+  return trimmed;
+}
+
+function readInitialInviteParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const url = new URL(window.location.href);
+    const param = (url.searchParams.get('invite') || url.searchParams.get('join') || '').trim();
+    if (param) {
+      safeSetLocalStorage(PENDING_INVITE_KEY, param);
+      url.searchParams.delete('invite');
+      url.searchParams.delete('join');
+      const nextSearch = url.searchParams.toString();
+      window.history.replaceState(
+        {},
+        '',
+        `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`
+      );
+      return param;
+    }
+    return safeGetLocalStorage(PENDING_INVITE_KEY);
+  } catch {
+    return safeGetLocalStorage(PENDING_INVITE_KEY);
+  }
+}
+
+function generateJoinCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = 'TL-';
+  for (let i = 0; i < 6; i++) {
+    out += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return out;
+}
+
 export function TripLedgerProvider({ children }: { children: React.ReactNode }) {
   const [sessionKind, setSessionKind] = useState<SessionKind>('signed_out');
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -319,6 +389,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const initialAuthUrl = useMemo(() => consumeAuthUrlParams(), []);
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(() =>
+    readInitialInviteParam()
+  );
+  const [pendingInvitePreview, setPendingInvitePreview] = useState<InvitationPreview | null>(null);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [failedSyncCount, setFailedSyncCount] = useState(0);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
@@ -396,7 +470,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     expense: 5,
     settlement: 6,
     share: 7,
-    activity: 8,
+    invitation: 8,
+    activity: 9,
   };
 
   const flushSyncQueueForUser = useCallback(
@@ -556,6 +631,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 const baseRow = {
                   id: m.id,
                   trip_id: m.tripId,
+                  user_id: m.userId ?? null,
+                  role: m.role ?? 'member',
+                  email: m.email ?? null,
                   full_name: m.fullName,
                   phone: m.phone ?? null,
                   expected_contribution_minor: m.expectedContributionMinor,
@@ -565,12 +643,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 };
                 const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
                 if (upsertErr) {
-                  // Fallback only if remote schema lacks pay_mode column
-                  if (/pay_mode/i.test(upsertErr.message ?? '')) {
-                    const { pay_mode: _ignored, ...withoutPayMode } = baseRow;
+                  if (/pay_mode|user_id|role|email/i.test(upsertErr.message ?? '')) {
+                    const { pay_mode: _ignored, user_id: _u, role: _r, email: _e, ...legacyRow } = baseRow;
                     const { error: fallbackErr } = await supabase
                       .from('members')
-                      .upsert(withoutPayMode);
+                      .upsert(legacyRow);
                     syncErr = fallbackErr;
                   } else {
                     syncErr = upsertErr;
@@ -628,6 +705,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                   notes: e.notes ?? null,
                   receipt_url: e.receiptUrl ?? null,
                   split_type: e.splitType,
+                  created_by_user_id: e.createdByUserId ?? targetUserId,
+                  created_by_name: e.createdByName ?? null,
                   created_at: e.createdAt,
                   updated_at: e.updatedAt,
                 });
@@ -704,11 +783,36 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 expires_at: r.expiresAt ?? null,
               });
               syncErr = error;
+            } else if (item.entityType === 'invitation') {
+              if (item.operation === 'upsert') {
+                const inv = item.payload as TripInvitation;
+                const { error } = await supabase.from('trip_invitations').upsert({
+                  id: inv.id,
+                  trip_id: inv.tripId,
+                  invite_token: inv.inviteToken,
+                  join_code: inv.joinCode,
+                  created_by: inv.createdBy,
+                  is_active: inv.isActive,
+                  expires_at: inv.expiresAt ?? null,
+                  created_at: inv.createdAt,
+                });
+                syncErr = error;
+              } else {
+                const payload = item.payload as { id?: string };
+                if (payload?.id) {
+                  const { error } = await supabase
+                    .from('trip_invitations')
+                    .delete()
+                    .eq('id', payload.id);
+                  syncErr = error;
+                }
+              }
             } else if (item.entityType === 'activity' && item.operation === 'upsert') {
               const log = item.payload as ActivityLog;
               const { error } = await supabase.from('activity_logs').upsert({
                 id: log.id,
                 trip_id: log.tripId,
+                actor_user_id: log.actorUserId ?? targetUserId,
                 actor_name: log.actorName,
                 action: log.action,
                 entity_type: log.entityType,
@@ -1224,6 +1328,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       'expense_splits',
       'settlements',
       'shared_reports',
+      'trip_invitations',
       'activity_logs',
     ] as const;
 
@@ -1233,18 +1338,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       for (const table of syncTables) {
         channel.on(
           'postgres_changes',
-          table === 'trips'
-            ? {
-                event: '*',
-                schema: 'public',
-                table,
-                filter: `organizer_id=eq.${user.id}`,
-              }
-            : {
-                event: '*',
-                schema: 'public',
-                table,
-              },
+          {
+            event: '*',
+            schema: 'public',
+            table,
+          },
           scheduleRealtimePull
         );
       }
@@ -1391,6 +1489,17 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [flushSyncQueueForUser, sessionKind, user]
   );
 
+  const resolveActorName = useCallback(
+    (tripId: string): string => {
+      if (!user) return 'Member';
+      const linked = dataRef.current.members.find(
+        (m) => m.tripId === tripId && m.userId === user.id
+      );
+      return linked?.fullName || user.fullName || 'Organizer';
+    },
+    [user]
+  );
+
   const appendLog = useCallback(
     (
       tripId: string,
@@ -1401,7 +1510,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const entry: ActivityLog = {
         id: generateId('act'),
         tripId,
-        actorName: user?.fullName ?? 'Organizer',
+        actorUserId: user?.id,
+        actorName: resolveActorName(tripId),
         action,
         entityType,
         summary,
@@ -1410,7 +1520,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       void queueMutation('activity', 'upsert', entry);
       return entry;
     },
-    [queueMutation, user?.fullName]
+    [queueMutation, resolveActorName, user?.id]
   );
 
   const signInWithEmail = useCallback(
@@ -1661,11 +1771,24 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     clearSignedOutState();
   }, [clearSignedOutState, sessionKind]);
 
-  // Strict per-user filtering on derived trips & activeTrip
+  // Strict per-user trips (both owned "My Trips" and joined "Joined Trips")
   const userTrips = useMemo(() => {
     if (!user) return [];
-    return data.trips.filter((t) => t.organizerId === user.id);
-  }, [data.trips, user]);
+    const joinedTripIds = new Set(
+      data.members.filter((m) => m.userId === user.id).map((m) => m.tripId)
+    );
+    return data.trips.filter(
+      (t) => t.organizerId === user.id || joinedTripIds.has(t.id)
+    );
+  }, [data.members, data.trips, user]);
+
+  const getRoleForTrip = useCallback(
+    (tripId: string): TripRole => {
+      const trip = data.trips.find((t) => t.id === tripId);
+      return resolveTripRole(trip, data.members, user?.id);
+    },
+    [data.members, data.trips, user?.id]
+  );
 
   const activeTrip = useMemo(() => {
     if (!userTrips.length) return null;
@@ -1677,6 +1800,24 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   }, [userTrips, data.activeTripId]);
 
   const activeTripId = activeTrip?.id ?? null;
+  const activeTripRole: TripRole = useMemo(
+    () => resolveTripRole(activeTrip, data.members, user?.id),
+    [activeTrip, data.members, user?.id]
+  );
+  const isActiveTripAdmin = activeTripRole === 'admin';
+
+  const canEditExpense = useCallback(
+    (expense: Expense): boolean => {
+      if (!user) return false;
+      const trip = data.trips.find((t) => t.id === expense.tripId);
+      if (!trip) return false;
+      const role = resolveTripRole(trip, data.members, user.id);
+      if (role === 'admin') return !trip.readOnly;
+      if (trip.readOnly) return false;
+      return !expense.createdByUserId || expense.createdByUserId === user.id;
+    },
+    [data.members, data.trips, user]
+  );
 
   const tripCategories = useMemo(
     () => data.categories.filter((c) => c.tripId === activeTripId),
@@ -1701,6 +1842,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const tripSharedReports = useMemo(
     () => data.sharedReports.filter((r) => r.tripId === activeTripId),
     [data.sharedReports, activeTripId]
+  );
+  const tripInvitations = useMemo(
+    () => (data.tripInvitations ?? []).filter((inv) => inv.tripId === activeTripId),
+    [data.tripInvitations, activeTripId]
   );
   const tripActivityLogs = useMemo(
     () =>
@@ -1774,6 +1919,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const updateTrip = useCallback(
     (tripId: string, updates: Partial<Trip>) => {
+      if (getRoleForTrip(tripId) !== 'admin') return;
       const existing = data.trips.find((t) => t.id === tripId);
       const updated = existing
         ? { ...existing, ...updates, updatedAt: new Date().toISOString() }
@@ -1786,11 +1932,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }));
       if (updated) void queueMutation('trip', 'upsert', updated);
     },
-    [data.trips, queueMutation]
+    [data.trips, getRoleForTrip, queueMutation]
   );
 
   const setTripStatus = useCallback(
     (tripId: string, status: TripStatus) => {
+      if (getRoleForTrip(tripId) !== 'admin') return;
       const readOnly = status === 'completed';
       const existing = data.trips.find((t) => t.id === tripId);
       const updated = existing
@@ -1800,7 +1947,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         tripId,
         'trip',
         'status_changed',
-        status === 'completed' ? 'Marked trip as completed (read-only mode)' : `Reopened trip as ${status}`
+        status === 'completed' ? 'Closed trip (read-only mode)' : `Reopened trip as ${status}`
       );
       setData((prev) => ({
         ...prev,
@@ -1813,12 +1960,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }));
       if (updated) void queueMutation('trip', 'upsert', updated);
       pushToast({
-        title: status === 'completed' ? 'Trip marked completed' : 'Trip reopened',
+        title: status === 'completed' ? 'Trip closed' : 'Trip reopened',
         description: status === 'completed' ? 'Trip is now in read-only mode.' : 'Editing is enabled again.',
         variant: 'success',
       });
     },
-    [appendLog, data.trips, pushToast, queueMutation]
+    [appendLog, data.trips, getRoleForTrip, pushToast, queueMutation]
   );
 
   const duplicateTrip = useCallback(
@@ -1863,6 +2010,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const deleteTrip = useCallback(
     (tripId: string) => {
+      if (getRoleForTrip(tripId) !== 'admin') return;
       setData((prev) => {
         const remainingTrips = prev.trips.filter((t) => t.id !== tripId);
         const expIds = new Set(prev.expenses.filter((e) => e.tripId === tripId).map((e) => e.id));
@@ -1875,6 +2023,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           expenses: prev.expenses.filter((e) => !expIds.has(e.id)),
           settlements: prev.settlements.filter((s) => s.tripId !== tripId),
           sharedReports: prev.sharedReports.filter((r) => r.tripId !== tripId),
+          tripInvitations: (prev.tripInvitations ?? []).filter((inv) => inv.tripId !== tripId),
           activityLogs: prev.activityLogs.filter((l) => l.tripId !== tripId),
           activeTripId:
             prev.activeTripId === tripId ? remainingTrips[0]?.id ?? null : prev.activeTripId,
@@ -1883,7 +2032,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       void queueMutation('trip', 'delete', { id: tripId });
       pushToast({ title: 'Trip deleted' });
     },
-    [pushToast, queueMutation]
+    [getRoleForTrip, pushToast, queueMutation]
   );
 
   // Categories
@@ -1897,28 +2046,35 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         isCustom: true,
         color,
       };
-      setData((prev) => ({ ...prev, categories: [...prev.categories, cat] }));
+      if (getRoleForTrip(tripId) !== 'admin') return cat;
+      const log = appendLog(tripId, 'budget', 'added', `Added category "${cat.name}"`);
+      setData((prev) => ({
+        ...prev,
+        categories: [...prev.categories, cat],
+        activityLogs: [log, ...prev.activityLogs],
+      }));
       void queueMutation('category', 'upsert', cat);
       return cat;
     },
-    [queueMutation]
+    [appendLog, getRoleForTrip, queueMutation]
   );
 
   const updateCategoryBudget = useCallback(
     (categoryId: string, budgetMinor: number) => {
       const sanitized = Math.max(0, budgetMinor);
       const existing = data.categories.find((c) => c.id === categoryId);
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
+      const log = appendLog(existing.tripId, 'budget', 'updated', `Updated budget for "${existing.name}"`);
       setData((prev) => ({
         ...prev,
         categories: prev.categories.map((c) =>
           c.id === categoryId ? { ...c, budgetMinor: sanitized } : c
         ),
+        activityLogs: [log, ...prev.activityLogs],
       }));
-      if (existing) {
-        void queueMutation('category', 'upsert', { ...existing, budgetMinor: sanitized });
-      }
+      void queueMutation('category', 'upsert', { ...existing, budgetMinor: sanitized });
     },
-    [data.categories, queueMutation]
+    [appendLog, data.categories, getRoleForTrip, queueMutation]
   );
 
   // Members
@@ -1926,12 +2082,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     (tripId: string, input: Omit<Member, 'id' | 'tripId' | 'createdAt'>): Member => {
       const member: Member = {
         ...input,
+        role: input.role ?? 'member',
         fundMinor: Math.max(0, Math.round(input.fundMinor ?? 0)),
         payMode: input.payMode ?? 'cash',
         id: generateId('mem'),
         tripId,
         createdAt: new Date().toISOString(),
       };
+      if (getRoleForTrip(tripId) !== 'admin') return member;
       const log = appendLog(tripId, 'member', 'added', `Added member ${member.fullName}`);
 
       const currentMemberIds = dataRef.current.members
@@ -1985,32 +2143,46 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const updateMember = useCallback(
     (memberId: string, updates: Partial<Member>) => {
       const existing = data.members.find((m) => m.id === memberId);
-      if (!existing) return;
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
       const updatedMember: Member = { ...existing, ...updates };
+      const log = appendLog(
+        existing.tripId,
+        'member',
+        'updated',
+        `Updated member ${updatedMember.fullName}`
+      );
       setData((prev) => ({
         ...prev,
         members: prev.members.map((m) => (m.id === memberId ? { ...m, ...updates } : m)),
+        activityLogs: [log, ...prev.activityLogs],
       }));
       void queueMutation('member', 'upsert', updatedMember);
     },
-    [data.members, queueMutation]
+    [appendLog, data.members, getRoleForTrip, queueMutation]
   );
 
   const updateMemberFund = useCallback(
     (memberId: string, fundMinor: number) => {
       const sanitized = Math.max(0, Math.round(fundMinor));
       const existing = data.members.find((m) => m.id === memberId);
-      if (!existing) return;
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
       const updatedMember: Member = { ...existing, fundMinor: sanitized };
+      const log = appendLog(
+        existing.tripId,
+        'contribution',
+        'updated',
+        `Updated contribution for ${existing.fullName}`
+      );
       setData((prev) => ({
         ...prev,
         members: prev.members.map((m) =>
           m.id === memberId ? { ...m, fundMinor: sanitized } : m
         ),
+        activityLogs: [log, ...prev.activityLogs],
       }));
       void queueMutation('member', 'upsert', updatedMember);
     },
-    [data.members, queueMutation]
+    [appendLog, data.members, getRoleForTrip, queueMutation]
   );
 
   const deleteMember = useCallback(
@@ -2018,6 +2190,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const removedIndex = data.members.findIndex((m) => m.id === memberId);
       if (removedIndex === -1) return { ok: false, error: 'Member not found.' };
       const removedMember = data.members[removedIndex];
+      if (getRoleForTrip(removedMember.tripId) !== 'admin') {
+        return { ok: false, error: 'Only trip admins can remove members.' };
+      }
 
       const tripExpensesList = data.expenses.filter((e) => e.tripId === removedMember.tripId);
       const expenseUsageCount = getMemberExplicitExpenseUsageCount(memberId, tripExpensesList);
@@ -2254,6 +2429,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...input,
         id: expId,
         splits,
+        createdByUserId: input.createdByUserId ?? user?.id,
+        createdByName: input.createdByName ?? resolveActorName(input.tripId),
         createdAt: now,
         updatedAt: now,
         syncStatus: 'pending',
@@ -2272,24 +2449,31 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       });
       return { ok: true };
     },
-    [appendLog, data.members, pushToast, queueMutation]
+    [appendLog, data.members, pushToast, queueMutation, resolveActorName, user?.id]
   );
 
   const updateExpense = useCallback(
     (id: string, updates: Partial<Expense>) => {
       const existing = data.expenses.find((e) => e.id === id);
-      const updated = existing
-        ? { ...existing, ...updates, updatedAt: new Date().toISOString() }
-        : null;
+      if (!existing) return;
+      if (!canEditExpense(existing)) {
+        pushToast({
+          title: 'Permission denied',
+          description: 'You can only edit your own expenses while the trip is active.',
+          variant: 'error',
+        });
+        return;
+      }
+      const updated = { ...existing, ...updates, updatedAt: new Date().toISOString() };
+      const log = appendLog(existing.tripId, 'expense', 'edited', `Edited expense "${updated.title}"`);
       setData((prev) => ({
         ...prev,
-        expenses: prev.expenses.map((e) =>
-          e.id === id ? { ...e, ...updates, updatedAt: new Date().toISOString() } : e
-        ),
+        expenses: prev.expenses.map((e) => (e.id === id ? updated : e)),
+        activityLogs: [log, ...prev.activityLogs],
       }));
-      if (updated) void queueMutation('expense', 'upsert', updated);
+      void queueMutation('expense', 'upsert', updated);
     },
-    [data.expenses, queueMutation]
+    [appendLog, canEditExpense, data.expenses, pushToast, queueMutation]
   );
 
   const duplicateExpense = useCallback(
@@ -2307,23 +2491,40 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           id: generateId('split'),
           expenseId: newId,
         })),
+        createdByUserId: user?.id,
+        createdByName: resolveActorName(src.tripId),
         createdAt: now,
         updatedAt: now,
       };
-      setData((prev) => ({ ...prev, expenses: [copy, ...prev.expenses] }));
+      const log = appendLog(src.tripId, 'expense', 'added', `Duplicated expense "${copy.title}"`);
+      setData((prev) => ({
+        ...prev,
+        expenses: [copy, ...prev.expenses],
+        activityLogs: [log, ...prev.activityLogs],
+      }));
       void queueMutation('expense', 'upsert', copy);
       pushToast({ title: 'Expense duplicated', variant: 'success' });
     },
-    [data.expenses, pushToast, queueMutation]
+    [appendLog, data.expenses, pushToast, queueMutation, resolveActorName, user?.id]
   );
 
   const deleteExpense = useCallback(
     (id: string) => {
       const removed = data.expenses.find((e) => e.id === id);
       if (!removed) return;
+      if (!canEditExpense(removed)) {
+        pushToast({
+          title: 'Permission denied',
+          description: 'You can only delete your own expenses while the trip is active.',
+          variant: 'error',
+        });
+        return;
+      }
+      const log = appendLog(removed.tripId, 'expense', 'deleted', `Deleted expense "${removed.title}"`);
       setData((prev) => ({
         ...prev,
         expenses: prev.expenses.filter((e) => e.id !== id),
+        activityLogs: [log, ...prev.activityLogs],
       }));
       void queueMutation('expense', 'delete', { id });
       pushToast({
@@ -2337,12 +2538,13 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         },
       });
     },
-    [data.expenses, pushToast, queueMutation]
+    [appendLog, canEditExpense, data.expenses, pushToast, queueMutation]
   );
 
   // Settlements
   const recordSettlement = useCallback(
     (input: Omit<SettlementRecord, 'id' | 'createdAt'>) => {
+      if (getRoleForTrip(input.tripId) !== 'admin') return;
       const record: SettlementRecord = {
         ...input,
         id: generateId('stl'),
@@ -2363,46 +2565,43 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       void queueMutation('settlement', 'upsert', record);
       pushToast({ title: 'Settlement updated', variant: 'success' });
     },
-    [appendLog, data.members, pushToast, queueMutation]
+    [appendLog, data.members, getRoleForTrip, pushToast, queueMutation]
   );
 
   const toggleSettlementStatus = useCallback(
     (settlementId: string) => {
       const existing = data.settlements.find((s) => s.id === settlementId);
-      const updated = existing
-        ? {
-            ...existing,
-            status: (existing.status === 'completed' ? 'pending' : 'completed') as SettlementRecord['status'],
-            completedAt:
-              existing.status === 'completed' ? undefined : new Date().toISOString(),
-          }
-        : null;
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
+      const updated = {
+        ...existing,
+        status: (existing.status === 'completed' ? 'pending' : 'completed') as SettlementRecord['status'],
+        completedAt:
+          existing.status === 'completed' ? undefined : new Date().toISOString(),
+      };
       setData((prev) => ({
         ...prev,
         settlements: prev.settlements.map((s) =>
-          s.id === settlementId
-            ? {
-                ...s,
-                status: s.status === 'completed' ? 'pending' : 'completed',
-                completedAt: s.status === 'completed' ? undefined : new Date().toISOString(),
-              }
-            : s
+          s.id === settlementId ? updated : s
         ),
       }));
-      if (updated) void queueMutation('settlement', 'upsert', updated);
+      void queueMutation('settlement', 'upsert', updated);
     },
-    [data.settlements, queueMutation]
+    [data.settlements, getRoleForTrip, queueMutation]
   );
 
   const deleteSettlement = useCallback(
     (settlementId: string) => {
+      const existing = data.settlements.find((s) => s.id === settlementId);
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
+      const log = appendLog(existing.tripId, 'settlement', 'deleted', 'Deleted settlement record');
       setData((prev) => ({
         ...prev,
         settlements: prev.settlements.filter((s) => s.id !== settlementId),
+        activityLogs: [log, ...prev.activityLogs],
       }));
       void queueMutation('settlement', 'delete', { id: settlementId });
     },
-    [queueMutation]
+    [appendLog, data.settlements, getRoleForTrip, queueMutation]
   );
 
   // Shared reports
@@ -2665,6 +2864,182 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [data]
   );
 
+  const dismissPendingInvite = useCallback(() => {
+    setPendingInviteToken(null);
+    setPendingInvitePreview(null);
+    try {
+      localStorage.removeItem(PENDING_INVITE_KEY);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const previewTripInvitation = useCallback(
+    async (rawInput: string): Promise<InvitationPreview> => {
+      const tokenOrCode = extractInviteCodeOrToken(rawInput);
+      if (!tokenOrCode) {
+        return { valid: false, error: 'Enter a valid invitation link or join code.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return { valid: false, error: 'Cloud connection is required to look up trip invitations.' };
+      }
+      const { data: preview, error } = await supabase.rpc('get_trip_invitation_preview', {
+        p_token_or_code: tokenOrCode,
+      });
+      if (error || !preview) {
+        return { valid: false, error: error?.message ?? 'Could not validate invitation.' };
+      }
+      return preview as InvitationPreview;
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!pendingInviteToken || !isSupabaseConfigured || !supabase) {
+      setPendingInvitePreview(null);
+      return;
+    }
+    let active = true;
+    void previewTripInvitation(pendingInviteToken).then((res) => {
+      if (active) setPendingInvitePreview(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [pendingInviteToken, previewTripInvitation]);
+
+  const acceptTripInvitation = useCallback(
+    async (
+      rawInput: string,
+      linkMemberId?: string
+    ): Promise<{ ok: boolean; tripId?: string; status?: string; error?: string }> => {
+      if (!user || sessionKind !== 'authenticated') {
+        return { ok: false, error: 'Please sign in first to join this trip.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return { ok: false, error: 'Cloud sync is required to join a shared trip.' };
+      }
+      const tokenOrCode = extractInviteCodeOrToken(rawInput);
+      if (!tokenOrCode) {
+        return { ok: false, error: 'Invalid invitation code or link.' };
+      }
+
+      const { data: resData, error } = await supabase.rpc('accept_trip_invitation', {
+        p_token_or_code: tokenOrCode,
+        p_link_member_id: linkMemberId ?? null,
+      });
+
+      if (error || !resData || resData.error) {
+        const errCode = resData?.error || error?.message || 'Could not join trip.';
+        const friendly =
+          errCode === 'invalid_or_expired_invite'
+            ? 'This invitation link or code is invalid or has been revoked.'
+            : errCode === 'trip_unavailable'
+              ? 'This trip is archived or no longer available.'
+              : String(errCode);
+        return { ok: false, error: friendly };
+      }
+
+      const joinedTripId = String(resData.tripId);
+      dismissPendingInvite();
+      await pullAndMergeCloudData(user.id, { profile: user });
+      setData((prev) => ({ ...prev, activeTripId: joinedTripId }));
+      pushToast({
+        title: resData.status === 'already_member' ? 'Opened shared trip' : 'Joined shared trip',
+        description: 'All trip expenses, members, and settlements are synced.',
+        variant: 'success',
+      });
+      return { ok: true, tripId: joinedTripId, status: String(resData.status) };
+    },
+    [dismissPendingInvite, pullAndMergeCloudData, pushToast, sessionKind, user]
+  );
+
+  const createOrGetTripInvitation = useCallback(
+    (tripId: string): TripInvitation | null => {
+      if (!user || getRoleForTrip(tripId) !== 'admin') return null;
+      const existing = (dataRef.current.tripInvitations ?? []).find(
+        (inv) => inv.tripId === tripId && inv.isActive
+      );
+      if (existing) return existing;
+
+      const inv: TripInvitation = {
+        id: generateId('inv'),
+        tripId,
+        inviteToken: generateId('tok').replace(/-/g, ''),
+        joinCode: generateJoinCode(),
+        createdBy: user.id,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+      const log = appendLog(tripId, 'invitation', 'created', 'Generated trip invitation link');
+      setData((prev) => ({
+        ...prev,
+        tripInvitations: [inv, ...(prev.tripInvitations ?? [])],
+        activityLogs: [log, ...prev.activityLogs],
+      }));
+      void queueMutation('invitation', 'upsert', inv);
+      return inv;
+    },
+    [appendLog, getRoleForTrip, queueMutation, user]
+  );
+
+  const regenerateTripInvitation = useCallback(
+    (tripId: string): TripInvitation | null => {
+      if (!user || getRoleForTrip(tripId) !== 'admin') return null;
+      const activeExisting = (dataRef.current.tripInvitations ?? []).filter(
+        (inv) => inv.tripId === tripId && inv.isActive
+      );
+      const nextInv: TripInvitation = {
+        id: generateId('inv'),
+        tripId,
+        inviteToken: generateId('tok').replace(/-/g, ''),
+        joinCode: generateJoinCode(),
+        createdBy: user.id,
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      };
+      const log = appendLog(tripId, 'invitation', 'regenerated', 'Generated new trip invitation link');
+      setData((prev) => ({
+        ...prev,
+        tripInvitations: [
+          nextInv,
+          ...(prev.tripInvitations ?? []).map((inv) =>
+            inv.tripId === tripId && inv.isActive ? { ...inv, isActive: false } : inv
+          ),
+        ],
+        activityLogs: [log, ...prev.activityLogs],
+      }));
+      activeExisting.forEach((oldInv) => {
+        void queueMutation('invitation', 'upsert', { ...oldInv, isActive: false });
+      });
+      void queueMutation('invitation', 'upsert', nextInv);
+      pushToast({ title: 'New invitation link generated', variant: 'success' });
+      return nextInv;
+    },
+    [appendLog, getRoleForTrip, pushToast, queueMutation, user]
+  );
+
+  const revokeTripInvitation = useCallback(
+    (invitationId: string) => {
+      const existing = (dataRef.current.tripInvitations ?? []).find(
+        (inv) => inv.id === invitationId
+      );
+      if (!existing || getRoleForTrip(existing.tripId) !== 'admin') return;
+      const updated = { ...existing, isActive: false };
+      const log = appendLog(existing.tripId, 'invitation', 'revoked', 'Revoked trip invitation link');
+      setData((prev) => ({
+        ...prev,
+        tripInvitations: (prev.tripInvitations ?? []).map((inv) =>
+          inv.id === invitationId ? updated : inv
+        ),
+        activityLogs: [log, ...prev.activityLogs],
+      }));
+      void queueMutation('invitation', 'upsert', updated);
+      pushToast({ title: 'Invitation link revoked' });
+    },
+    [appendLog, getRoleForTrip, pushToast, queueMutation]
+  );
+
   // Backup (user-scoped!)
   const exportBackupJson = useCallback(() => {
     return JSON.stringify({ user, ...data }, null, 2);
@@ -2736,6 +3111,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     signOut,
     trips: userTrips,
     activeTrip,
+    activeTripRole,
+    isActiveTripAdmin,
+    getRoleForTrip,
+    canEditExpense,
     setActiveTripId,
     activeSummary,
     tripCategories,
@@ -2744,7 +3123,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     tripExpenses,
     tripSettlements,
     tripSharedReports,
+    tripInvitations,
     tripActivityLogs,
+    pendingInviteToken,
+    pendingInvitePreview,
+    dismissPendingInvite,
+    previewTripInvitation,
+    acceptTripInvitation,
+    createOrGetTripInvitation,
+    regenerateTripInvitation,
+    revokeTripInvitation,
     createTrip,
     updateTrip,
     duplicateTrip,

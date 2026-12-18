@@ -17,7 +17,7 @@ export function QuickActionsModal({
   onAddExpense,
   onAddMember,
 }: QuickActionsModalProps) {
-  const { activeTrip } = useTripLedger();
+  const { activeTrip, isActiveTripAdmin } = useTripLedger();
   const disabled = !activeTrip || activeTrip.readOnly;
 
   const actions = [
@@ -30,8 +30,10 @@ export function QuickActionsModal({
       primary: true,
     },
     {
-      label: 'Contributions',
-      desc: 'Edit how much each member put into the fund',
+      label: isActiveTripAdmin ? 'Contributions' : 'Members & Contributions',
+      desc: isActiveTripAdmin
+        ? 'Edit how much each member put into the fund'
+        : 'View member fund contributions and roles',
       icon: Wallet,
       onClick: onOpenContributions,
       disabled: !activeTrip,
@@ -39,10 +41,12 @@ export function QuickActionsModal({
     },
     {
       label: 'Add Member',
-      desc: 'Add a trip member and starting fund',
+      desc: isActiveTripAdmin
+        ? 'Add a trip member and starting fund'
+        : 'Only the trip admin can add members',
       icon: UserPlus,
       onClick: onAddMember,
-      disabled,
+      disabled: disabled || !isActiveTripAdmin,
       primary: false,
     },
   ];

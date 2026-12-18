@@ -5,11 +5,14 @@ import {
   CheckCircle2,
   Circle,
   Clock,
+  History,
   Info,
+  Link2,
   MapPin,
   Paperclip,
   Plus,
   Receipt,
+  Share2,
   UserPlus,
   Users,
   Wallet,
@@ -30,7 +33,17 @@ interface DashboardPageProps {
   onAddMember: () => void;
   onViewReport: () => void;
   onCreateTrip: () => void;
+  onJoinTrip: () => void;
+  onShareTrip: () => void;
+  onOpenActivityHistory: () => void;
   onOpenExpenses: () => void;
+}
+
+function getMemberInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'M';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function DashboardPage({
@@ -40,11 +53,17 @@ export function DashboardPage({
   onAddMember,
   onViewReport,
   onCreateTrip,
+  onJoinTrip,
+  onShareTrip,
+  onOpenActivityHistory,
   onOpenExpenses,
 }: DashboardPageProps) {
   const {
     user,
     activeTrip,
+    activeTripRole,
+    isActiveTripAdmin,
+    canEditExpense,
     activeSummary,
     tripExpenses,
     tripMembers,
@@ -66,10 +85,14 @@ export function DashboardPage({
                 Set up a trip in seconds to track member contributions, expenses, and final settlements.
               </p>
             </div>
-            <div className="flex justify-center pt-1">
+            <div className="flex flex-wrap justify-center gap-2.5 pt-1">
               <Button size="lg" onClick={onCreateTrip}>
                 <Plus className="h-4 w-4" />
                 Create your first trip
+              </Button>
+              <Button size="lg" variant="outline" onClick={onJoinTrip}>
+                <Link2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
+                Join Shared Trip
               </Button>
             </div>
           </CardContent>
@@ -130,8 +153,9 @@ export function DashboardPage({
     activeTrip.estimatedBudgetMinor > 0 &&
     activeTrip.estimatedBudgetMinor !== activeSummary.totalExpectedFundMinor;
 
-  // Onboarding checklist when active trip setup is incomplete
+  // Onboarding checklist when active trip setup is incomplete (Admin only)
   const needsOnboarding =
+    isActiveTripAdmin &&
     !activeTrip.readOnly &&
     (tripMembers.length === 0 || activeSummary.totalCollectedFundMinor === 0 || tripExpenses.length === 0);
 
@@ -149,6 +173,7 @@ export function DashboardPage({
           e.paymentSource === 'personal'
             ? `Paid by ${payerName} (Personal)`
             : `Paid by ${payerName} · Pool`,
+        createdByName: e.createdByName,
         hasReceipt: Boolean(e.receiptUrl),
         amountMinor: e.amountMinor,
         date: e.dateTime,
@@ -173,6 +198,9 @@ export function DashboardPage({
                 <Badge className="bg-white/15 text-white hover:bg-white/20">
                   {activeTrip.status.toUpperCase()}
                 </Badge>
+                <Badge className="bg-white/15 text-white hover:bg-white/20">
+                  {activeTripRole === 'admin' ? 'Admin' : 'Member'}
+                </Badge>
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#DCEFE5] px-2.5 py-0.5 text-xs font-bold text-[#134E3D]">
                   <Clock className="h-3 w-3" />
                   {progress.label}
@@ -195,6 +223,36 @@ export function DashboardPage({
                   {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
                 </span>
               </div>
+              {tripMembers.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {tripMembers.slice(0, 6).map((m) => {
+                    const isMemberAdmin =
+                      m.role === 'admin' || m.userId === activeTrip.organizerId;
+                    return (
+                      <span
+                        key={m.id}
+                        title={`${m.fullName} (${isMemberAdmin ? 'Admin' : 'Member'})`}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white"
+                      >
+                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#DCEFE5] text-[9px] font-bold text-[#134E3D]">
+                          {getMemberInitials(m.fullName)}
+                        </span>
+                        <span className="max-w-[80px] truncate">{m.fullName.split(' ')[0]}</span>
+                        {isMemberAdmin && (
+                          <span className="text-[9px] font-bold uppercase text-[#6EE7B7]">
+                            Admin
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
+                  {tripMembers.length > 6 && (
+                    <span className="text-[11px] font-semibold text-[#DCEFE5]">
+                      +{tripMembers.length - 6} more
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="rounded-2xl bg-white/10 px-4 py-3 sm:text-right shrink-0">
@@ -326,40 +384,99 @@ export function DashboardPage({
         </Card>
       )}
 
-      {/* Action Hierarchy: Add Expense = single primary button; Record contribution & Add Member = secondary */}
-      {!isReadOnly && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <Button
-            variant="default"
-            size="lg"
-            className="w-full rounded-2xl shadow-sm"
-            onClick={onAddExpense}
-          >
-            <Receipt className="h-5 w-5" />
-            Add Expense
-          </Button>
-          <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
+      {/* Action Hierarchy: Add Expense = primary; secondary actions respect role & readOnly */}
+      <div className="space-y-2.5">
+        {!isReadOnly && (
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
             <Button
-              variant="secondary"
+              variant="default"
               size="lg"
-              className="w-full rounded-2xl"
+              className="w-full rounded-2xl shadow-sm"
+              onClick={onAddExpense}
+            >
+              <Receipt className="h-5 w-5" />
+              Add Expense
+            </Button>
+            {isActiveTripAdmin ? (
+              <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="w-full rounded-2xl"
+                  onClick={onShareTrip}
+                >
+                  <Share2 className="h-4 w-4" />
+                  Share Trip
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full rounded-2xl"
+                  onClick={onAddMember}
+                >
+                  <UserPlus className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
+                  Manage Members
+                </Button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="w-full rounded-2xl"
+                  onClick={onOpenContributions}
+                >
+                  <Users className="h-4 w-4" />
+                  Members
+                </Button>
+                <Button
+                  variant="outline"
+                  size="lg"
+                  className="w-full rounded-2xl"
+                  onClick={onOpenActivityHistory}
+                >
+                  <History className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
+                  Activity History
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {(isActiveTripAdmin || isReadOnly) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="rounded-xl"
               onClick={onOpenContributions}
             >
-              <Wallet className="h-4 w-4" />
-              Contributions
+              <Wallet className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
+              {isActiveTripAdmin ? 'Contributions & Members' : 'Members'}
             </Button>
             <Button
               variant="outline"
-              size="lg"
-              className="w-full rounded-2xl"
-              onClick={onAddMember}
+              size="sm"
+              className="rounded-xl"
+              onClick={onOpenActivityHistory}
             >
-              <UserPlus className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-              Add Member
+              <History className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
+              Activity History
             </Button>
+            {isActiveTripAdmin && isReadOnly && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="rounded-xl"
+                onClick={onShareTrip}
+              >
+                <Share2 className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
+                Share Trip
+              </Button>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Consolidated Non-Redundant KPI Tiles */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -516,10 +633,11 @@ export function DashboardPage({
                     activeSummary.categoryBreakdown.find(
                       (b) => b.categoryName === tx.categoryName
                     )?.color ?? '#64748B';
+                  const exp = expenseMap.get(tx.id);
+                  const canEditRow = Boolean(exp && canEditExpense(exp));
                   const handleRowClick = () => {
-                    if (isReadOnly) return;
-                    const exp = expenseMap.get(tx.id);
-                    if (exp) onEditExpense(exp);
+                    if (!canEditRow || !exp) return;
+                    onEditExpense(exp);
                   };
 
                   return (
@@ -527,8 +645,8 @@ export function DashboardPage({
                       key={tx.id}
                       type="button"
                       onClick={handleRowClick}
-                      disabled={isReadOnly}
-                      title={isReadOnly ? undefined : 'Tap to edit'}
+                      disabled={!canEditRow}
+                      title={canEditRow ? 'Tap to edit' : undefined}
                       className="w-full min-h-[56px] flex items-center justify-between gap-3 py-2.5 px-1.5 -mx-1.5 rounded-xl text-left hover:bg-[var(--muted)]/60 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
                     >
                       <div className="flex items-center gap-3 min-w-0">
@@ -553,6 +671,7 @@ export function DashboardPage({
                           </div>
                           <p className="text-xs text-[var(--muted-foreground)] truncate">
                             {tx.payerText}
+                            {tx.createdByName ? ` · Added by ${tx.createdByName}` : ''}
                           </p>
                         </div>
                       </div>

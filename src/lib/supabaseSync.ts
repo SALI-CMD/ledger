@@ -9,6 +9,7 @@ import type {
   SettlementRecord,
   SharedReport,
   Trip,
+  TripInvitation,
 } from '@/types';
 
 export interface FetchUserDataResult {
@@ -21,10 +22,10 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     return { data: null, error: 'Supabase is not configured.' };
   }
 
+  // RLS returns both trips organized by the user and trips joined via invitation
   const { data: tripRows, error: tripsErr } = await supabase
     .from('trips')
     .select('*')
-    .eq('organizer_id', userId)
     .order('created_at', { ascending: false });
 
   if (tripsErr) {
@@ -62,6 +63,7 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     expRes,
     stlRes,
     shareRes,
+    invRes,
     logRes,
   ] = await Promise.all([
     supabase.from('categories').select('*').in('trip_id', tripIds),
@@ -70,6 +72,7 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     supabase.from('expenses').select('*, expense_splits(*)').in('trip_id', tripIds),
     supabase.from('settlements').select('*').in('trip_id', tripIds),
     supabase.from('shared_reports').select('*').in('trip_id', tripIds),
+    supabase.from('trip_invitations').select('*').in('trip_id', tripIds),
     supabase.from('activity_logs').select('*').in('trip_id', tripIds),
   ]);
 
@@ -80,6 +83,7 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     expRes.error ||
     stlRes.error ||
     shareRes.error ||
+    invRes.error ||
     logRes.error;
   if (childErr) {
     return { data: null, error: childErr.message };
@@ -105,6 +109,9 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     return {
       id: String(m.id),
       tripId: String(m.trip_id),
+      userId: m.user_id ? String(m.user_id) : undefined,
+      role: m.role === 'admin' ? 'admin' : 'member',
+      email: m.email ? String(m.email) : undefined,
       fullName: String(m.full_name),
       phone: m.phone ? String(m.phone) : undefined,
       expectedContributionMinor: Number(m.expected_contribution_minor ?? 0),
@@ -152,6 +159,8 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
           percentage: s.percentage != null ? Number(s.percentage) : undefined,
         }))
       : [],
+    createdByUserId: e.created_by_user_id ? String(e.created_by_user_id) : undefined,
+    createdByName: e.created_by_name ? String(e.created_by_name) : undefined,
     createdAt: String(e.created_at),
     updatedAt: String(e.updated_at),
     syncStatus: 'synced',
@@ -181,9 +190,21 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
     expiresAt: r.expires_at ? String(r.expires_at) : undefined,
   }));
 
+  const tripInvitations: TripInvitation[] = (invRes.data ?? []).map((inv) => ({
+    id: String(inv.id),
+    tripId: String(inv.trip_id),
+    inviteToken: String(inv.invite_token),
+    joinCode: String(inv.join_code),
+    createdBy: String(inv.created_by),
+    isActive: Boolean(inv.is_active),
+    expiresAt: inv.expires_at ? String(inv.expires_at) : undefined,
+    createdAt: String(inv.created_at),
+  }));
+
   const activityLogs: ActivityLog[] = (logRes.data ?? []).map((l) => ({
     id: String(l.id),
     tripId: String(l.trip_id),
+    actorUserId: l.actor_user_id ? String(l.actor_user_id) : undefined,
     actorName: String(l.actor_name),
     action: String(l.action),
     entityType: l.entity_type as ActivityLog['entityType'],
@@ -201,6 +222,7 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
         expenses,
         settlements,
         sharedReports,
+        tripInvitations,
         activityLogs,
         activeTripId: trips.find((t) => !t.archived)?.id ?? trips[0]?.id ?? null,
         lastUpdatedAt: new Date().toISOString(),

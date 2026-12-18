@@ -33,6 +33,7 @@ export function ContributionsPage({
 }: ContributionsPageProps) {
   const {
     activeTrip,
+    isActiveTripAdmin,
     tripMembers,
     tripContributions,
     updateMember,
@@ -115,7 +116,7 @@ export function ContributionsPage({
     );
   }
 
-  const isReadOnly = activeTrip.readOnly;
+  const isReadOnly = activeTrip.readOnly || !isActiveTripAdmin;
   const symbol = currencyCfg.symbol.trim();
 
   const flashSaved = () => {
@@ -233,6 +234,12 @@ export function ContributionsPage({
         </CardContent>
       </Card>
 
+      {!isActiveTripAdmin && (
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/60 px-3.5 py-2.5 text-xs font-medium text-[var(--muted-foreground)]">
+          View-only access. Only the trip admin can add members or edit pooled fund contributions.
+        </div>
+      )}
+
       {deleteBlockedMsg && (
         <div
           role="alert"
@@ -334,14 +341,21 @@ export function ContributionsPage({
                     </button>
 
                     <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
-                      <button
-                        type="button"
-                        disabled={isReadOnly}
-                        onClick={() => onEditMember(member)}
-                        className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#134E3D] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
-                      >
-                        {member.fullName}
-                      </button>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => onEditMember(member)}
+                          className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#134E3D] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
+                        >
+                          {member.fullName}
+                        </button>
+                        <span className="shrink-0 rounded-full bg-[var(--muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted-foreground)]">
+                          {member.role === 'admin' || member.userId === activeTrip.organizerId
+                            ? 'Admin'
+                            : 'Member'}
+                        </span>
+                      </div>
 
                       <button
                         type="button"

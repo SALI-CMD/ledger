@@ -12,6 +12,32 @@ export type SplitType = 'equal_all' | 'selected' | 'custom_amount' | 'custom_per
 
 export type SettlementStatus = 'settled' | 'refund_pending' | 'payment_due' | 'reimbursement_pending';
 
+export type TripRole = 'admin' | 'member';
+
+export interface TripInvitation {
+  id: string;
+  tripId: string;
+  inviteToken: string;
+  joinCode: string;
+  createdBy: string;
+  isActive: boolean;
+  expiresAt?: string;
+  createdAt: string;
+}
+
+export interface InvitationPreview {
+  valid: boolean;
+  error?: string;
+  tripId?: string;
+  tripName?: string;
+  destination?: string;
+  startDate?: string;
+  endDate?: string;
+  status?: TripStatus;
+  memberCount?: number;
+  unlinkedMembers?: { id: string; fullName: string }[];
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -53,6 +79,9 @@ export interface Category {
 export interface Member {
   id: string;
   tripId: string;
+  userId?: string;
+  role?: TripRole;
+  email?: string;
   fullName: string;
   phone?: string;
   expectedContributionMinor: number;
@@ -99,6 +128,8 @@ export interface Expense {
   receiptUrl?: string;
   splitType: SplitType;
   splits: ExpenseSplit[];
+  createdByUserId?: string;
+  createdByName?: string;
   createdAt: string;
   updatedAt: string;
   syncStatus?: 'synced' | 'pending' | 'failed';
@@ -131,9 +162,10 @@ export interface SharedReport {
 export interface ActivityLog {
   id: string;
   tripId: string;
+  actorUserId?: string;
   actorName: string;
   action: string;
-  entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'budget' | 'settlement' | 'share';
+  entityType: 'trip' | 'member' | 'contribution' | 'expense' | 'budget' | 'settlement' | 'share' | 'invitation';
   summary: string;
   createdAt: string;
 }
