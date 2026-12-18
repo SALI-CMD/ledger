@@ -10,18 +10,6 @@ import {
   Share2,
   ShieldOff,
 } from 'lucide-react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -113,12 +101,6 @@ export function ReportsPage() {
   const activeShareUrl = activeShare
     ? `${window.location.origin}/?share=${activeShare.shareToken}`
     : undefined;
-
-  const pieData = reportSummary.categoryBreakdown.filter((cat) => cat.actualMinor > 0);
-  const dailyChartData = reportSummary.dailyBreakdown.map((d) => ({
-    ...d,
-    label: formatShortDate(d.date),
-  }));
 
   const handleCopySummary = async () => {
     const text = buildFormattedTextSummary(activeTrip, reportSummary, activeShareUrl);
@@ -341,71 +323,6 @@ export function ReportsPage() {
             >
               {formatCurrency(reportSummary.pendingReimbursementsMinor, c)}
             </p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Interactive Charts */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Category-Wise Spend</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {pieData.length === 0 ? (
-              <p className="py-10 text-center text-sm text-[var(--muted-foreground)]">
-                No expenses in this filter range.
-              </p>
-            ) : (
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={pieData}
-                      dataKey="actualMinor"
-                      nameKey="categoryName"
-                      innerRadius={56}
-                      outerRadius={88}
-                      paddingAngle={3}
-                    >
-                      {pieData.map((entry) => (
-                        <Cell key={entry.categoryId} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip formatter={(val: number) => formatCurrency(val, c)} />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Daily Spending Breakdown</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {dailyChartData.length === 0 ? (
-              <p className="py-10 text-center text-sm text-[var(--muted-foreground)]">
-                No daily spending data available.
-              </p>
-            ) : (
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={dailyChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis
-                      tickFormatter={(v: number) => formatCurrency(v, c)}
-                      tick={{ fontSize: 11 }}
-                      width={72}
-                    />
-                    <Tooltip formatter={(val: number) => formatCurrency(val, c)} />
-                    <Bar dataKey="totalMinor" name="Daily Total" fill="#134E3D" radius={[8, 8, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            )}
           </CardContent>
         </Card>
       </div>
