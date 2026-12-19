@@ -523,57 +523,6 @@ export function AddExpenseModal({
                 )}
               </div>
 
-              {/* Payment Source: Trip Fund vs My Own Money */}
-              <div>
-                <Label>Paid From</Label>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentSource('pooled_fund');
-                      setPayerError(null);
-                      setSplitError(null);
-                    }}
-                    className={cn(
-                      'min-h-[48px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-smooth cursor-pointer',
-                      paymentSource === 'pooled_fund'
-                        ? 'border-[#124D3E] bg-[#E3F1EB] text-[#124D3E] dark:border-[#2D8A6B] dark:bg-[#193229] dark:text-[#BCE3D1]'
-                        : 'border-[var(--border)] text-[var(--muted-foreground)]'
-                    )}
-                  >
-                    <p className="font-bold text-sm">Trip Fund</p>
-                    <p className="text-[11px] opacity-80">Shared pool balance</p>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentSource('personal');
-                      if (!paidByMemberId && defaultPayerMemberId) {
-                        setPaidByMemberId(defaultPayerMemberId);
-                      }
-                    }}
-                    className={cn(
-                      'min-h-[48px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-smooth cursor-pointer',
-                      paymentSource === 'personal'
-                        ? 'border-[#124D3E] bg-[#E3F1EB] text-[#124D3E] dark:border-[#2D8A6B] dark:bg-[#193229] dark:text-[#BCE3D1]'
-                        : 'border-[var(--border)] text-[var(--muted-foreground)]'
-                    )}
-                  >
-                    <p className="font-bold text-sm">My Own Money</p>
-                    <p className="text-[11px] opacity-80">
-                      {paymentSource === 'personal'
-                        ? `Paid by ${selectedPayerName.split(' ')[0]}`
-                        : 'Track for settlement'}
-                    </p>
-                  </button>
-                </div>
-                {payerError && (
-                  <p className="mt-1.5 text-xs font-semibold text-red-600 dark:text-red-400">
-                    {payerError}
-                  </p>
-                )}
-              </div>
-
               {/* Optional Note */}
               <div>
                 <Label htmlFor="exp-note">Note (Optional)</Label>
@@ -679,6 +628,11 @@ export function AddExpenseModal({
                               </option>
                             ))}
                           </Select>
+                          {payerError && (
+                            <p className="mt-1.5 text-xs font-semibold text-red-600 dark:text-red-400">
+                              {payerError}
+                            </p>
+                          )}
                         </div>
 
                         <div>
