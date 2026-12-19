@@ -2,15 +2,12 @@ import { useState } from 'react';
 import {
   Copy,
   Edit3,
-  Image as ImageIcon,
   Paperclip,
-  PieChart,
   Plus,
   Receipt,
   Search,
   Trash2,
 } from 'lucide-react';
-import { BudgetsPage } from '@/components/pages/BudgetsPage';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { CategoryIcon } from '@/components/ui/category-icon';
@@ -42,7 +39,6 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'pooled_fund' | 'personal'>('all');
-  const [viewMode, setViewMode] = useState<'list' | 'receipts' | 'budgets'>('list');
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Expense | null>(null);
 
@@ -83,11 +79,9 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
     grouped.set(day, list);
   }
 
-  const receiptItems = tripExpenses.filter((e) => Boolean(e.receiptUrl));
-
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight">
             Expenses
@@ -100,125 +94,49 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             )}
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-full bg-[#F3F3F3] dark:bg-[#1D1D1D] p-1">
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
-                  : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              Transactions
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('receipts')}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
-                viewMode === 'receipts'
-                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
-                  : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              <ImageIcon className="h-3.5 w-3.5" />
-              Receipts ({receiptItems.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('budgets')}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
-                viewMode === 'budgets'
-                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
-                  : 'text-[var(--muted-foreground)]'
-              }`}
-            >
-              <PieChart className="h-3.5 w-3.5" />
-              Budgets
-            </button>
-          </div>
-          {!isReadOnly && viewMode !== 'budgets' && (
-            <Button className="rounded-full" onClick={onAddExpense}>
-              <Plus className="h-4 w-4" />
-              Add Expense
-            </Button>
-          )}
-        </div>
+        {!isReadOnly && (
+          <Button className="rounded-full shrink-0" onClick={onAddExpense}>
+            <Plus className="h-4 w-4" />
+            Add Expense
+          </Button>
+        )}
       </div>
 
-      {/* Filters (Transactions & Receipts) */}
-      {viewMode !== 'budgets' && (
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-          <div className="relative">
-            <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
-            <Input
-              placeholder="Search expenses, notes..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-10"
-            />
-          </div>
-          <Select
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value)}
-          >
-            <option value="all">All Categories</option>
-            {tripCategories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name}
-              </option>
-            ))}
-          </Select>
-          <Select
-            value={sourceFilter}
-            onChange={(e) =>
-              setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
-            }
-          >
-            <option value="all">All Payment Sources</option>
-            <option value="pooled_fund">Shared Trip Expenses</option>
-            <option value="personal">Paid Personally (Reimbursable)</option>
-          </Select>
+      {/* Filters */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="relative">
+          <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
+          <Input
+            placeholder="Search expenses, notes..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-10"
+          />
         </div>
-      )}
+        <Select
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+        >
+          <option value="all">All Categories</option>
+          {tripCategories.map((cat) => (
+            <option key={cat.id} value={cat.id}>
+              {cat.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          value={sourceFilter}
+          onChange={(e) =>
+            setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
+          }
+        >
+          <option value="all">All Payment Sources</option>
+          <option value="pooled_fund">Shared Trip Expenses</option>
+          <option value="personal">Paid Personally (Reimbursable)</option>
+        </Select>
+      </div>
 
-      {/* Budgets Tab */}
-      {viewMode === 'budgets' ? (
-        <BudgetsPage embedded />
-      ) : viewMode === 'receipts' ? (
-        receiptItems.length === 0 ? (
-          <Card>
-            <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
-              No receipt images uploaded for this trip yet.
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-            {receiptItems.map((exp) => (
-              <Card
-                key={exp.id}
-                className="overflow-hidden cursor-pointer hover:border-[#111111] dark:hover:border-white"
-                onClick={() =>
-                  setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
-                }
-              >
-                <img
-                  src={exp.receiptUrl}
-                  alt={exp.title}
-                  className="h-36 w-full object-cover"
-                />
-                <CardContent className="p-3">
-                  <p className="text-xs font-bold truncate">{exp.title}</p>
-                  <p className="text-[11px] text-[var(--muted-foreground)]">
-                    {formatCurrency(exp.amountMinor, c)}
-                  </p>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )
-      ) : grouped.size === 0 ? (
+      {grouped.size === 0 ? (
         <Card>
           <CardContent className="p-8 text-center space-y-3">
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
