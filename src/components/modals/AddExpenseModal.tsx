@@ -49,7 +49,7 @@ const SIMPLE_CATEGORIES: SimpleCategoryDef[] = [
     label: 'Travel',
     matchNames: ['Vehicle Rental', 'Travel', 'Toll Charges', 'Parking'],
     fallbackCategoryName: 'Vehicle Rental',
-    color: '#124D3E',
+    color: '#292929',
   },
   {
     label: 'Stay',
@@ -496,15 +496,19 @@ export function AddExpenseModal({
                         type="button"
                         onClick={() => handleSelectSimpleCategory(opt)}
                         className={cn(
-                          'min-h-[44px] flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-smooth cursor-pointer',
+                          'min-h-[44px] flex items-center gap-2 rounded-2xl border px-3 py-2 text-xs font-semibold transition-smooth cursor-pointer',
                           selected
-                            ? 'border-[#124D3E] bg-[#E3F1EB] text-[#124D3E] ring-1 ring-[#124D3E] dark:border-[#2D8A6B] dark:bg-[#193229] dark:text-[#BCE3D1]'
-                            : 'border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]'
+                            ? 'border-[#111111] bg-[#111111] text-white dark:border-white dark:bg-white dark:text-[#111111]'
+                            : 'border-[var(--border)] bg-[#F3F3F3] text-[var(--foreground)] hover:bg-[#EAEAEA] dark:bg-[#1E1E1E] dark:hover:bg-[#292929]'
                         )}
                       >
                         <span
-                          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
-                          style={{ backgroundColor: opt.color }}
+                          className={cn(
+                            'flex h-6 w-6 shrink-0 items-center justify-center rounded-lg',
+                            selected
+                              ? 'bg-white/15 text-white dark:bg-[#111111]/10 dark:text-[#111111]'
+                              : 'bg-white text-[#111111] dark:bg-[#292929] dark:text-white'
+                          )}
                         >
                           <CategoryIcon
                             categoryName={opt.cat?.name ?? opt.fallbackCategoryName}
@@ -540,7 +544,7 @@ export function AddExpenseModal({
                 <Label>Receipt (Optional)</Label>
                 <div className="flex flex-wrap items-center gap-2">
                   <label className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--card)] px-3.5 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer transition-smooth">
-                    <Camera className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
+                    <Camera className="h-4 w-4 text-[#111111] dark:text-white" />
                     Take photo
                     <input
                       type="file"
@@ -664,7 +668,7 @@ export function AddExpenseModal({
                                     className={cn(
                                       'min-h-[34px] rounded-full px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer',
                                       active
-                                        ? 'bg-[#124D3E] text-white'
+                                        ? 'bg-[#111111] text-white dark:bg-white dark:text-[#111111]'
                                         : 'bg-[var(--card)] text-[var(--muted-foreground)] border border-[var(--border)]'
                                     )}
                                   >

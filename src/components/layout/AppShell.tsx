@@ -74,7 +74,7 @@ export function AppShell({
   const navItems: {
     id: NavTab;
     label: string;
-    icon: React.ComponentType<{ className?: string }>;
+    icon: React.ComponentType<{ className?: string; strokeWidth?: string | number }>;
   }[] = [
     { id: 'home', label: 'Home', icon: Home },
     { id: 'expenses', label: 'Expenses', icon: Receipt },
@@ -89,7 +89,7 @@ export function AppShell({
         <DropdownMenu.Content
           align="end"
           sideOffset={8}
-          className="z-50 w-56 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 text-[var(--card-foreground)] shadow-lg"
+          className="z-50 w-56 rounded-3xl border border-[var(--border)] bg-[var(--card)] p-2 text-[var(--card-foreground)] shadow-xl"
         >
           <div className="px-3 py-2 border-b border-[var(--border)] mb-1">
             <p className="text-xs font-bold truncate">{user?.fullName}</p>
@@ -169,7 +169,7 @@ export function AppShell({
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)] flex flex-col">
       {/* Top Bar */}
-      <header className="fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-sm pt-[env(safe-area-inset-top,0px)]">
+      <header className="fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm pt-[env(safe-area-inset-top,0px)]">
         <div className="mx-auto flex h-14 lg:h-16 max-w-[1040px] items-center justify-between gap-3 px-4 sm:px-6">
           {/* Desktop Brand */}
           <button
@@ -177,8 +177,8 @@ export function AppShell({
             onClick={() => onSelectTab('home')}
             className="hidden lg:flex items-center gap-2.5 shrink-0 cursor-pointer"
           >
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#124D3E] text-white">
-              <Wallet className="h-4 w-4" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
+              <Wallet className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <span className="font-display text-lg font-extrabold tracking-tight">
               TripLedger
@@ -186,9 +186,9 @@ export function AppShell({
           </button>
 
           {/* Mobile Brand + Trip Switcher */}
-          <div className="flex items-center gap-2 min-w-0 lg:hidden">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#124D3E] text-white">
-              <Wallet className="h-4 w-4" />
+          <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
+              <Wallet className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <button
               type="button"
@@ -203,7 +203,7 @@ export function AppShell({
           </div>
 
           {/* Desktop 4-Tab Navigation */}
-          <nav aria-label="Main Navigation" className="hidden lg:flex items-center gap-1">
+          <nav aria-label="Main Navigation" className="hidden lg:flex items-center gap-1 rounded-full bg-[#F3F3F3] dark:bg-[#1D1D1D] p-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -213,13 +213,13 @@ export function AppShell({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   className={cn(
-                    'flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-smooth cursor-pointer',
+                    'flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-semibold transition-smooth cursor-pointer',
                     active
-                      ? 'bg-[#E3F1EB] text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]'
-                      : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
+                      ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
                   )}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
+                  <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                   <span>{item.label}</span>
                 </button>
               );
@@ -231,14 +231,14 @@ export function AppShell({
             {!isOnline && (
               <span
                 title="Offline — changes saved locally"
-                className="inline-flex items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-2.5 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white"
               >
                 <CloudOff className="h-3 w-3" />
                 <span>Offline</span>
               </span>
             )}
             {isOnline && isSyncing && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-2.5 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
                 <RefreshCw className="h-3 w-3 animate-spin" />
                 <span className="hidden sm:inline">Syncing</span>
               </span>
@@ -248,7 +248,7 @@ export function AppShell({
                 type="button"
                 onClick={() => void syncNow()}
                 title={lastSyncError ?? 'Sync failed — retry'}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:bg-red-950/60 dark:text-red-300 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:bg-red-950/50 dark:text-red-300 cursor-pointer"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>Retry sync</span>
@@ -258,7 +258,7 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => void syncNow()}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 cursor-pointer"
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-2.5 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white cursor-pointer"
               >
                 <RefreshCw className="h-3 w-3" />
                 <span>Sync ({pendingSyncCount})</span>
@@ -269,9 +269,9 @@ export function AppShell({
               <button
                 type="button"
                 aria-label="Settings and more options"
-                className="flex items-center gap-2 rounded-xl lg:border lg:border-[var(--border)] lg:bg-[var(--background)] p-1.5 lg:px-2.5 lg:py-1.5 hover:bg-[var(--muted)] transition-smooth cursor-pointer"
+                className="flex items-center gap-2 rounded-full lg:border lg:border-[var(--border)] lg:bg-[var(--card)] p-1 lg:px-2.5 lg:py-1 hover:bg-[var(--muted)] transition-smooth cursor-pointer"
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#124D3E] text-[11px] font-bold text-white">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#111111] text-[11px] font-bold text-white dark:bg-white dark:text-[#111111]">
                   {showAvatarImg ? (
                     <img
                       src={user?.avatarUrl}
@@ -295,38 +295,40 @@ export function AppShell({
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 mx-auto w-full max-w-[1040px] px-4 pt-[calc(4.5rem+env(safe-area-inset-top,0px))] pb-[calc(5.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pt-6 lg:pb-12">
+      <main className="flex-1 mx-auto w-full max-w-[1040px] px-4 pt-[calc(4.75rem+env(safe-area-inset-top,0px))] pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pt-8 lg:pb-14">
         {children}
       </main>
 
-      {/* Mobile Fixed 4-Tab Bottom Navigation */}
-      <nav
-        aria-label="Mobile Navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border)] bg-[var(--card)] pb-safe"
-      >
-        <div className="grid grid-cols-4 items-center h-16 px-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={cn(
-                  'min-h-[44px] flex flex-col items-center justify-center gap-1 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
-                  active
-                    ? 'text-[#124D3E] dark:text-[#6EE7B7]'
-                    : 'text-[var(--muted-foreground)]'
-                )}
-              >
-                <Icon className="h-5 w-5" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      {/* Floating Rounded Black Bottom Navigation (Mobile) */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(env(safe-area-inset-bottom,0px),0.75rem)]">
+        <nav
+          aria-label="Mobile Navigation"
+          className="pointer-events-auto mx-auto max-w-md rounded-[28px] bg-[#111111] p-1.5 text-white shadow-[0_12px_32px_rgba(0,0,0,0.28)] border border-white/10"
+        >
+          <div className="grid grid-cols-4 gap-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={cn(
+                    'min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-[22px] px-2 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
+                    active
+                      ? 'bg-white text-[#111111] shadow-sm'
+                      : 'text-white/65 hover:text-white'
+                  )}
+                >
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.2 : 1.75} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      </div>
     </div>
   );
 }

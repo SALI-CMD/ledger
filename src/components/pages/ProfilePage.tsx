@@ -234,7 +234,7 @@ export function ProfilePage({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {onManageTrips && (
               <Button variant="outline" className="justify-start" onClick={onManageTrips}>
-                <Map className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
+                <Map className="h-4 w-4 text-[var(--muted-foreground)]" />
                 Manage Trips
               </Button>
             )}
@@ -244,7 +244,7 @@ export function ProfilePage({
                 className="justify-start"
                 onClick={onOpenActivityHistory}
               >
-                <History className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
+                <History className="h-4 w-4 text-[var(--muted-foreground)]" />
                 Activity History
               </Button>
             )}
@@ -353,7 +353,7 @@ export function ProfilePage({
         <CardContent className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-0.5 text-sm">
             <p className="font-semibold flex items-center gap-2">
-              <Cloud className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
+              <Cloud className="h-4 w-4 text-[var(--foreground)]" />
               {!isOnline
                 ? 'Offline — changes saved locally'
                 : failedSyncCount > 0

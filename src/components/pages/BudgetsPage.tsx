@@ -200,7 +200,7 @@ export function BudgetsPage({ embedded = false }: { embedded?: boolean }) {
                     <div className="h-2 w-full overflow-hidden rounded-full bg-[var(--muted)]">
                       <div
                         className={`h-full rounded-full transition-smooth ${
-                          cat.isOverBudget ? 'bg-red-500' : 'bg-[#134E3D] dark:bg-[#2D8A6B]'
+                          cat.isOverBudget ? 'bg-red-500' : 'bg-[#111111] dark:bg-white'
                         }`}
                         style={{ width: `${pct}%` }}
                       />

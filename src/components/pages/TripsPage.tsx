@@ -64,7 +64,7 @@ export function TripsPage({
         key={trip.id}
         className={
           isSelected
-            ? 'border-[#134E3D] ring-1 ring-[#134E3D]/30 dark:border-[#2D8A6B]'
+            ? 'border-[#111111] ring-1 ring-[#111111]/20 dark:border-white dark:ring-white/20'
             : ''
         }
       >

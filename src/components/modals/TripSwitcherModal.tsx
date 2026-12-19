@@ -38,7 +38,7 @@ export function TripSwitcherModal({
         }}
         className={`w-full min-h-[44px] flex items-center justify-between gap-3 rounded-2xl border p-3.5 text-left transition-smooth cursor-pointer ${
           isSelected
-            ? 'border-[#134E3D] bg-[#DCEFE5]/40 dark:border-[#2D8A6B] dark:bg-[#193229]/60'
+            ? 'border-[#111111] bg-[#F3F3F3] dark:border-white dark:bg-[#222222]'
             : 'border-[var(--border)] hover:bg-[var(--muted)]'
         }`}
       >
@@ -58,7 +58,7 @@ export function TripSwitcherModal({
           </p>
         </div>
         {isSelected && (
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-white">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
             <Check className="h-4 w-4" />
           </div>
         )}

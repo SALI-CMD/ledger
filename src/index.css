@@ -4,48 +4,48 @@
 
 @layer base {
   :root {
-    --background: #F7F8F7;
-    --foreground: #17211C;
+    --background: #FFFFFF;
+    --foreground: #111111;
     --card: #FFFFFF;
-    --card-foreground: #17211C;
+    --card-foreground: #111111;
     --popover: #FFFFFF;
-    --popover-foreground: #17211C;
-    --primary: #124D3E;
+    --popover-foreground: #111111;
+    --primary: #111111;
     --primary-foreground: #FFFFFF;
-    --secondary: #E3F1EB;
-    --secondary-foreground: #124D3E;
-    --muted: #EEF1EF;
-    --muted-foreground: #4E5B55;
-    --accent: #E3F1EB;
-    --accent-foreground: #124D3E;
+    --secondary: #F3F3F3;
+    --secondary-foreground: #111111;
+    --muted: #F3F3F3;
+    --muted-foreground: #888888;
+    --accent: #F3F3F3;
+    --accent-foreground: #111111;
     --destructive: #DC2626;
     --destructive-foreground: #FFFFFF;
-    --border: #E2E7E4;
-    --input: #DCE3DF;
-    --ring: #124D3E;
-    --radius: 0.875rem;
+    --border: #E5E5E5;
+    --input: #E5E5E5;
+    --ring: #111111;
+    --radius: 1rem;
   }
 
   .dark {
-    --background: #0B110F;
-    --foreground: #F1F5F3;
-    --card: #131C19;
-    --card-foreground: #F1F5F3;
-    --popover: #131C19;
-    --popover-foreground: #F1F5F3;
-    --primary: #2D8A6B;
-    --primary-foreground: #FFFFFF;
-    --secondary: #193229;
-    --secondary-foreground: #BCE3D1;
-    --muted: #1B2723;
-    --muted-foreground: #A8B9B1;
-    --accent: #193229;
-    --accent-foreground: #BCE3D1;
+    --background: #0D0D0D;
+    --foreground: #F7F7F7;
+    --card: #171717;
+    --card-foreground: #F7F7F7;
+    --popover: #171717;
+    --popover-foreground: #F7F7F7;
+    --primary: #FFFFFF;
+    --primary-foreground: #111111;
+    --secondary: #292929;
+    --secondary-foreground: #F7F7F7;
+    --muted: #222222;
+    --muted-foreground: #999999;
+    --accent: #292929;
+    --accent-foreground: #F7F7F7;
     --destructive: #EF4444;
     --destructive-foreground: #FFFFFF;
-    --border: #25362F;
-    --input: #25362F;
-    --ring: #2D8A6B;
+    --border: #2A2A2A;
+    --input: #2A2A2A;
+    --ring: #FFFFFF;
   }
 
   * {
@@ -77,5 +77,5 @@
 
 /* Safe area padding for mobile bottom nav */
 .pb-safe {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.5rem);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 0.75rem);
 }

@@ -20,7 +20,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { isSharedEqualExpense } from '@/lib/calculations';
-import { getCategoryMeta } from '@/lib/constants';
 import { formatCurrency } from '@/lib/currency';
 import { formatDateTime, formatShortDate } from '@/lib/utils';
 import type { Expense } from '@/types';
@@ -103,13 +102,13 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl bg-[var(--muted)] p-1">
+          <div className="inline-flex rounded-full bg-[#F3F3F3] dark:bg-[#1D1D1D] p-1">
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`min-h-[36px] rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+              className={`min-h-[36px] rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
                   : 'text-[var(--muted-foreground)]'
               }`}
             >
@@ -118,9 +117,9 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             <button
               type="button"
               onClick={() => setViewMode('receipts')}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+              className={`min-h-[36px] inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
                 viewMode === 'receipts'
-                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
                   : 'text-[var(--muted-foreground)]'
               }`}
             >
@@ -130,9 +129,9 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             <button
               type="button"
               onClick={() => setViewMode('budgets')}
-              className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
+              className={`min-h-[36px] inline-flex items-center gap-1 rounded-full px-3.5 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
                 viewMode === 'budgets'
-                  ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                  ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
                   : 'text-[var(--muted-foreground)]'
               }`}
             >
@@ -141,7 +140,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             </button>
           </div>
           {!isReadOnly && viewMode !== 'budgets' && (
-            <Button onClick={onAddExpense}>
+            <Button className="rounded-full" onClick={onAddExpense}>
               <Plus className="h-4 w-4" />
               Add Expense
             </Button>
@@ -200,7 +199,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             {receiptItems.map((exp) => (
               <Card
                 key={exp.id}
-                className="overflow-hidden cursor-pointer hover:border-[#134E3D]"
+                className="overflow-hidden cursor-pointer hover:border-[#111111] dark:hover:border-white"
                 onClick={() =>
                   setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
                 }
@@ -223,8 +222,8 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
       ) : grouped.size === 0 ? (
         <Card>
           <CardContent className="p-8 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DCEFE5] text-[#134E3D]">
-              <Receipt className="h-6 w-6" />
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
+              <Receipt className="h-6 w-6" strokeWidth={1.75} />
             </div>
             <p className="font-display text-lg font-bold">No expenses match</p>
             <p className="text-sm text-[var(--muted-foreground)]">
@@ -255,7 +254,6 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
 
                 <div className="space-y-2.5">
                   {items.map((exp) => {
-                    const catColor = getCategoryMeta(exp.categoryName).color;
                     const resolvedPayer =
                       (exp.paidByMemberId && memberMap.get(exp.paidByMemberId)) ||
                       exp.createdByName ||
@@ -264,13 +262,12 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                       'Member';
                     const payer = resolvedPayer.trim().split(/\s+/)[0] || 'Member';
                     return (
-                    <Card key={exp.id}>
-                      <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div
-                            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white mt-0.5"
-                            style={{ backgroundColor: catColor }}
-                          >
+                    <div
+                      key={exp.id}
+                      className="rounded-2xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                        <div className="flex items-start gap-3.5 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5E5E5] bg-white text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white mt-0.5">
                             <CategoryIcon categoryName={exp.categoryName} className="h-4 w-4" />
                           </div>
                           <div className="space-y-1 min-w-0">
@@ -278,16 +275,13 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                               <h3 className="font-display text-base font-bold truncate">
                                 {exp.title}
                               </h3>
-                              <Badge variant="default">{exp.categoryName}</Badge>
-                              {exp.paymentSource === 'personal' ? (
-                                <Badge variant="warning">
-                                  Paid by {payer} (Personal)
-                                </Badge>
-                              ) : (
-                                <Badge variant="neutral">
-                                  Paid by {payer}
-                                </Badge>
-                              )}
+                              <Badge variant="default" className="bg-white dark:bg-[#292929] border border-[var(--border)]">
+                                {exp.categoryName}
+                              </Badge>
+                              <span className="text-xs font-medium text-[var(--muted-foreground)]">
+                                Paid by {payer}
+                                {exp.paymentSource === 'personal' ? ' (Personal)' : ''}
+                              </span>
                             </div>
                             <p className="text-xs text-[var(--muted-foreground)]">
                               {formatDateTime(exp.dateTime)} · Split:{' '}
@@ -314,7 +308,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                                 onClick={() =>
                                   setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
                                 }
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#111111] hover:underline dark:text-white cursor-pointer"
                               >
                                 <Paperclip className="h-3 w-3" />
                                 View Receipt
@@ -358,8 +352,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                             </div>
                           )}
                         </div>
-                      </CardContent>
-                    </Card>
+                    </div>
                   );})}
                 </div>
               </div>

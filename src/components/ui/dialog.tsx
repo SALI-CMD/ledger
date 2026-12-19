@@ -23,8 +23,8 @@ export function DialogContent({
           'fixed z-50 w-full max-w-lg border border-[var(--border)] bg-[var(--card)] text-[var(--card-foreground)] shadow-xl focus:outline-none',
           // Mobile bottom-sheet style, desktop centered modal
           flush
-            ? 'bottom-0 left-0 right-0 max-h-[92vh] flex flex-col overflow-hidden rounded-t-3xl sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl'
-            : 'bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-3xl p-5 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl sm:p-6',
+            ? 'bottom-0 left-0 right-0 max-h-[92vh] flex flex-col overflow-hidden rounded-t-3xl sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl'
+            : 'bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-3xl p-5 sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-3xl sm:p-6',
           className
         )}
         {...props}

@@ -92,7 +92,7 @@ export function ActivityHistoryModal({ open, onOpenChange }: ActivityHistoryModa
                 onClick={() => setFilter(f.id)}
                 className={`rounded-full px-3 py-1 text-xs font-semibold transition-smooth cursor-pointer ${
                   filter === f.id
-                    ? 'bg-[#134E3D] text-white dark:bg-[#2D8A6B]'
+                    ? 'bg-[#111111] text-white dark:bg-white dark:text-[#111111]'
                     : 'bg-[var(--muted)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
                 }`}
               >
@@ -124,7 +124,7 @@ export function ActivityHistoryModal({ open, onOpenChange }: ActivityHistoryModa
 
               return (
                 <div key={log.id} className="py-3 flex items-start gap-3">
-                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#DCEFE5] text-[11px] font-bold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#F3F3F3] text-[11px] font-bold text-[#111111] dark:bg-[#292929] dark:text-white">
                     {getInitials(String(actorName))}
                   </div>
                   <div className="min-w-0 flex-1 space-y-1">

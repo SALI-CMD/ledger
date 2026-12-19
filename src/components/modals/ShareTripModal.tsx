@@ -75,7 +75,7 @@ export function ShareTripModal({ open, onOpenChange, trip }: ShareTripModalProps
 
         {!isAdmin ? (
           <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 p-3.5 text-xs text-[var(--muted-foreground)] flex items-center gap-2.5">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-[#134E3D] dark:text-[#6EE7B7]" />
+            <ShieldAlert className="h-4 w-4 shrink-0 text-[#111111] dark:text-white" />
             <span>Only the trip admin can manage invitation links.</span>
           </div>
         ) : !activeInvitation ? (

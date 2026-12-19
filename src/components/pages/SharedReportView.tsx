@@ -83,7 +83,7 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
         <Card className="max-w-md w-full">
           <CardHeader>
             <div className="flex items-center gap-2">
-              <Lock className="h-5 w-5 text-[#134E3D]" />
+              <Lock className="h-5 w-5 text-[#111111] dark:text-white" />
               <CardTitle>Protected Trip Report</CardTitle>
             </div>
           </CardHeader>
@@ -129,8 +129,8 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
       <div className="mx-auto max-w-4xl space-y-5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#134E3D] text-white">
-              <Wallet className="h-4 w-4" />
+            <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
+              <Wallet className="h-4 w-4" strokeWidth={1.75} />
             </div>
             <div>
               <p className="font-display text-sm font-bold">TripLedger</p>
@@ -144,28 +144,31 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
           </Button>
         </div>
 
-        <Card className="bg-[#134E3D] text-white">
-          <CardContent className="p-5 space-y-2">
+        <div
+          className="rounded-[28px] p-6 text-white shadow-lg border border-white/10"
+          style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+        >
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="bg-white/15 text-white">{trip.status.toUpperCase()}</Badge>
-              <span className="inline-flex items-center gap-1 text-xs text-[#DCEFE5]">
+              <span className="inline-flex items-center gap-1 text-xs text-white/70">
                 <Users className="h-3.5 w-3.5" />
                 {summary.totalMembers} Members
               </span>
             </div>
             <h1 className="font-display text-2xl font-extrabold">{trip.name}</h1>
-            <p className="flex items-center gap-1.5 text-xs text-[#DCEFE5]">
+            <p className="flex items-center gap-1.5 text-xs text-white/70">
               <MapPin className="h-3.5 w-3.5" />
               {trip.destination} · {formatShortDate(trip.startDate)} – {formatShortDate(trip.endDate)}
             </p>
-          </CardContent>
-        </Card>
+          </div>
+        </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Card>
             <CardContent className="p-4">
               <p className="text-xs text-[var(--muted-foreground)]">Fund Collected</p>
-              <p className="font-display text-lg font-extrabold text-[#134E3D] mt-1">
+              <p className="font-display text-lg font-extrabold mt-1">
                 {formatCurrency(summary.totalCollectedFundMinor, c)}
               </p>
             </CardContent>
@@ -217,7 +220,7 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
                   </div>
                   <span
                     className={`font-bold tabular-nums shrink-0 ${
-                      m.additionalPayableMinor > 0 ? 'text-red-600' : 'text-[#134E3D]'
+                      m.additionalPayableMinor > 0 ? 'text-red-600' : 'text-[#111111] dark:text-white'
                     }`}
                   >
                     {m.refundAmountMinor > 0
@@ -255,7 +258,7 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
                         className={`py-2.5 pl-2 text-right font-bold tabular-nums ${
                           m.additionalPayableMinor > 0
                             ? 'text-red-600'
-                            : 'text-[#134E3D]'
+                            : 'text-[#111111] dark:text-white'
                         }`}
                       >
                         {m.refundAmountMinor > 0

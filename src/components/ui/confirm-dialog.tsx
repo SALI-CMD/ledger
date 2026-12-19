@@ -30,7 +30,7 @@ export function ConfirmDialog({
               className={`flex h-9 w-9 items-center justify-center rounded-xl ${
                 destructive
                   ? 'bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400'
-                  : 'bg-[#DCEFE5] text-[#134E3D]'
+                  : 'bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white'
               }`}
             >
               <AlertTriangle className="h-4 w-4" />

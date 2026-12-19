@@ -212,6 +212,7 @@ export function ReportsPage() {
           <Button
             variant="outline"
             size="sm"
+            className="rounded-full"
             onClick={() => setMenuOpen((prev) => !prev)}
             aria-label="Export or share settlement"
           >
@@ -226,13 +227,13 @@ export function ReportsPage() {
                 className="fixed inset-0 z-30"
                 onClick={() => setMenuOpen(false)}
               />
-              <div className="absolute right-0 top-10 z-40 w-52 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg">
+              <div className="absolute right-0 top-10 z-40 w-52 rounded-3xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-xl">
                 <button
                   type="button"
                   onClick={handleCopySummary}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <Copy className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <Copy className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   Copy Text Summary
                 </button>
                 <button
@@ -240,7 +241,7 @@ export function ReportsPage() {
                   onClick={handleWhatsAppShare}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <MessageCircle className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <MessageCircle className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   Share via WhatsApp
                 </button>
                 <button
@@ -251,7 +252,7 @@ export function ReportsPage() {
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <FileText className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <FileText className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   1-Page PDF Summary
                 </button>
                 <button
@@ -262,7 +263,7 @@ export function ReportsPage() {
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <FileText className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <FileText className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   Full PDF Report
                 </button>
                 <button
@@ -273,7 +274,7 @@ export function ReportsPage() {
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   Settlements CSV
                 </button>
                 <button
@@ -284,7 +285,7 @@ export function ReportsPage() {
                   }}
                   className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                 >
-                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                   Expenses CSV
                 </button>
                 {isActiveTripAdmin && (
@@ -296,7 +297,7 @@ export function ReportsPage() {
                     }}
                     className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
                   >
-                    <Share2 className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                    <Share2 className="h-3.5 w-3.5 text-[var(--muted-foreground)]" />
                     Read-Only Report Link
                   </button>
                 )}
@@ -307,23 +308,30 @@ export function ReportsPage() {
       </div>
 
       {/* Equal Share Summary Card */}
-      <div className="rounded-2xl bg-[#124D3E] p-5 text-white shadow-sm">
+      <div
+        className="rounded-[28px] p-5 sm:p-6 text-white shadow-[0_14px_34px_rgba(17,17,17,0.16)] border border-white/10"
+        style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+      >
         <div className="grid grid-cols-2 gap-4">
           <div>
-            <p className="text-xs font-medium text-white/75">Total Expenses</p>
-            <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums">
+            <p className="text-xs font-medium uppercase tracking-wider text-white/55">
+              Total Expenses
+            </p>
+            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
               {formatCurrency(summary.totalExpensesMinor, c)}
             </p>
           </div>
           <div>
-            <p className="text-xs font-medium text-white/75">Equal Share / Person</p>
-            <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums">
+            <p className="text-xs font-medium uppercase tracking-wider text-white/55">
+              Equal Share / Person
+            </p>
+            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
               {formatCurrency(summary.averageExpensePerPersonMinor, c)}
             </p>
           </div>
         </div>
-        <p className="mt-3 border-t border-white/15 pt-3 text-xs text-white/75">
-          Money collected: {formatCurrency(summary.totalCollectedFundMinor, c)} • Shared
+        <p className="mt-4 border-t border-white/10 pt-3 text-xs text-white/65">
+          Money collected: {formatCurrency(summary.totalCollectedFundMinor, c)} · Shared
           expenses split equally across all {summary.totalMembers} current{' '}
           {summary.totalMembers === 1 ? 'member' : 'members'}.
         </p>
@@ -345,10 +353,12 @@ export function ReportsPage() {
               </h2>
               <div className="space-y-2">
                 {refundMembers.map((m) => (
-                  <Card key={m.memberId}>
-                    <CardContent className="flex items-center justify-between gap-3 p-4">
+                  <div
+                    key={m.memberId}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4"
+                  >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E3F1EB] text-xs font-bold text-[#124D3E]">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#E5E5E5] bg-white text-xs font-bold text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white">
                           {renderInitials(m.fullName)}
                         </div>
                         <div className="min-w-0">
@@ -359,14 +369,14 @@ export function ReportsPage() {
                               m.totalContributedMinor + m.personallyPaidMinor,
                               c
                             )}{' '}
-                            • Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
+                            · Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
                           </p>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0">
                         <div className="text-right">
-                          <p className="text-sm font-extrabold text-[#124D3E] dark:text-[#6EE7B7] tabular-nums">
+                          <p className="text-sm font-extrabold text-[#111111] dark:text-white tabular-nums">
                             +{formatCurrency(m.refundAmountMinor, c)}
                           </p>
                           <p className="text-[11px] text-[var(--muted-foreground)]">
@@ -376,7 +386,8 @@ export function ReportsPage() {
                         {isActiveTripAdmin && !isReadOnly && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="default"
+                            className="rounded-full"
                             disabled={submittingId === m.memberId}
                             onClick={() => handleMarkRefundPaid(m)}
                           >
@@ -384,8 +395,7 @@ export function ReportsPage() {
                           </Button>
                         )}
                       </div>
-                    </CardContent>
-                  </Card>
+                  </div>
                 ))}
               </div>
             </section>
@@ -399,10 +409,12 @@ export function ReportsPage() {
               </h2>
               <div className="space-y-2">
                 {payableMembers.map((m) => (
-                  <Card key={m.memberId}>
-                    <CardContent className="flex items-center justify-between gap-3 p-4">
+                  <div
+                    key={m.memberId}
+                    className="flex items-center justify-between gap-3 rounded-2xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4"
+                  >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/60 text-xs font-bold text-amber-800 dark:text-amber-200">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#111111] text-xs font-bold text-white dark:bg-white dark:text-[#111111]">
                           {renderInitials(m.fullName)}
                         </div>
                         <div className="min-w-0">
@@ -413,14 +425,14 @@ export function ReportsPage() {
                               m.totalContributedMinor + m.personallyPaidMinor,
                               c
                             )}{' '}
-                            • Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
+                            · Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
                           </p>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0">
                         <div className="text-right">
-                          <p className="text-sm font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+                          <p className="text-sm font-extrabold text-[#111111] dark:text-white tabular-nums">
                             {formatCurrency(m.additionalPayableMinor, c)}
                           </p>
                           <p className="text-[11px] text-[var(--muted-foreground)]">
@@ -430,6 +442,7 @@ export function ReportsPage() {
                         {isActiveTripAdmin && !isReadOnly && (
                           <Button
                             size="sm"
+                            className="rounded-full"
                             disabled={submittingId === m.memberId}
                             onClick={() => handleMarkDueCollected(m)}
                           >
@@ -437,8 +450,7 @@ export function ReportsPage() {
                           </Button>
                         )}
                       </div>
-                    </CardContent>
-                  </Card>
+                  </div>
                 ))}
               </div>
             </section>
@@ -455,10 +467,10 @@ export function ReportsPage() {
                   {settledMembers.map((m) => (
                     <div
                       key={m.memberId}
-                      className="flex items-center justify-between gap-3 px-4 py-3"
+                      className="flex items-center justify-between gap-3 px-4 py-3.5"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--muted)] text-xs font-bold text-[var(--foreground)]">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F3F3F3] text-xs font-bold text-[#111111] dark:bg-[#292929] dark:text-white">
                           {renderInitials(m.fullName)}
                         </div>
                         <div className="min-w-0">
@@ -468,7 +480,7 @@ export function ReportsPage() {
                           </p>
                         </div>
                       </div>
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F1EB] px-2.5 py-1 text-xs font-semibold text-[#124D3E]">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F3F3] px-2.5 py-1 text-xs font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         Settled
                       </span>
@@ -554,7 +566,7 @@ export function ReportsPage() {
                 value={sharePassword}
                 onChange={(e) => setSharePassword(e.target.value)}
                 placeholder="Leave blank for open read-only access"
-                className="h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 text-sm outline-none focus:border-[#124D3E]"
+                className="h-11 w-full rounded-2xl border border-[var(--border)] bg-[var(--background)] px-3.5 text-sm outline-none focus:border-[#111111] dark:focus:border-white"
               />
             </div>
 

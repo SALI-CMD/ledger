@@ -77,15 +77,15 @@ export function QuickActionsModal({
                 }}
                 className={`w-full min-h-[56px] flex items-center gap-3.5 rounded-2xl border p-3.5 text-left transition-smooth disabled:opacity-40 cursor-pointer ${
                   a.primary
-                    ? 'border-[#134E3D] bg-[#DCEFE5]/50 hover:bg-[#DCEFE5]/80 dark:border-[#2D8A6B] dark:bg-[#193229]/70'
-                    : 'border-[var(--border)] bg-[var(--background)] hover:border-[#134E3D]'
+                    ? 'border-[#111111] bg-[#F3F3F3] hover:bg-[#EAEAEA] dark:border-white dark:bg-[#222222]'
+                    : 'border-[var(--border)] bg-[var(--background)] hover:border-[#111111]'
                 }`}
               >
                 <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl ${
                     a.primary
-                      ? 'bg-[#134E3D] text-white dark:bg-[#2D8A6B]'
-                      : 'bg-[#DCEFE5] text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]'
+                      ? 'bg-[#111111] text-white dark:bg-white dark:text-[#111111]'
+                      : 'bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white'
                   }`}
                 >
                   <Icon className="h-5 w-5" />

@@ -63,7 +63,7 @@ export function InstallAppButton({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
                 <Smartphone className="h-4 w-4" />
               </div>
               <DialogTitle>Install TripLedger App</DialogTitle>
@@ -79,11 +79,11 @@ export function InstallAppButton({
               className={cn(
                 'rounded-xl border p-3.5 space-y-1.5',
                 isIos
-                  ? 'border-[#134E3D] bg-[#DCEFE5]/35 dark:border-[#2D8A6B] dark:bg-[#193229]/50'
+                  ? 'border-[#111111] bg-[#F3F3F3] dark:border-white dark:bg-[#222222]'
                   : 'border-[var(--border)]'
               )}
             >
-              <div className="flex items-center gap-2 font-bold text-[#134E3D] dark:text-[#6EE7B7]">
+              <div className="flex items-center gap-2 font-bold text-[#111111] dark:text-white">
                 <Share className="h-4 w-4 shrink-0" />
                 <span>iPhone (Safari)</span>
               </div>
@@ -101,11 +101,11 @@ export function InstallAppButton({
               className={cn(
                 'rounded-xl border p-3.5 space-y-1.5',
                 !isIos
-                  ? 'border-[#134E3D] bg-[#DCEFE5]/35 dark:border-[#2D8A6B] dark:bg-[#193229]/50'
+                  ? 'border-[#111111] bg-[#F3F3F3] dark:border-white dark:bg-[#222222]'
                   : 'border-[var(--border)]'
               )}
             >
-              <div className="flex items-center gap-2 font-bold text-[#134E3D] dark:text-[#6EE7B7]">
+              <div className="flex items-center gap-2 font-bold text-[#111111] dark:text-white">
                 <MoreVertical className="h-4 w-4 shrink-0" />
                 <span>Android (Chrome / Browser)</span>
               </div>

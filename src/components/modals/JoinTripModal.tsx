@@ -165,7 +165,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
         </DialogHeader>
 
         {!isOnline && (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200 flex items-center gap-2">
+          <div className="rounded-2xl border border-[var(--border)] bg-[#F3F3F3] px-3.5 py-2.5 text-xs font-medium text-[#111111] dark:bg-[#222222] dark:text-white flex items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" />
             Connect to the internet to join this trip.
           </div>
@@ -196,7 +196,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
 
         {checking && isInviteLinkFlow && (
           <div className="py-6 flex items-center justify-center gap-2 text-sm text-[var(--muted-foreground)]">
-            <Loader2 className="h-4 w-4 animate-spin text-[#124D3E]" />
+            <Loader2 className="h-4 w-4 animate-spin text-[#111111] dark:text-white" />
             <span>Loading trip details...</span>
           </div>
         )}
@@ -212,11 +212,14 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
 
         {preview?.valid && preview.tripName && !alreadyJoined && (
           <form noValidate onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-4">
-            <div className="rounded-2xl bg-[#E3F1EB] dark:bg-[#193229] px-4 py-3 space-y-1">
-              <p className="font-display text-base font-extrabold text-[#124D3E] dark:text-[#BCE3D1]">
+            <div
+              className="rounded-2xl px-4 py-3.5 space-y-1 text-white"
+              style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+            >
+              <p className="font-display text-base font-extrabold text-white">
                 {preview.tripName}
               </p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#124D3E]/80 dark:text-[#BCE3D1]/80">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/70">
                 {preview.startDate && preview.endDate && (
                   <span className="inline-flex items-center gap-1">
                     <Calendar className="h-3.5 w-3.5" />

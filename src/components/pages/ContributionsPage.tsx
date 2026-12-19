@@ -199,7 +199,7 @@ export function ContributionsPage({
         <div className="flex items-center gap-2.5">
           <h1 className="font-display text-2xl font-extrabold tracking-tight">Members</h1>
           {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F1EB] px-2.5 py-0.5 text-xs font-semibold text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#F3F3F3] px-2.5 py-0.5 text-xs font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
               <Check className="h-3.5 w-3.5" />
               Saved
             </span>
@@ -220,13 +220,13 @@ export function ContributionsPage({
         {isActiveTripAdmin && (
           <div className="flex items-center gap-2">
             {onShareTrip && (
-              <Button type="button" variant="outline" size="sm" onClick={onShareTrip}>
-                <Share2 className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+              <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={onShareTrip}>
+                <Share2 className="h-3.5 w-3.5" />
                 Invite
               </Button>
             )}
             {!isReadOnly && (
-              <Button type="button" variant="default" size="sm" onClick={onAddMember}>
+              <Button type="button" variant="default" size="sm" className="rounded-full" onClick={onAddMember}>
                 <UserPlus className="h-3.5 w-3.5" />
                 Add Member
               </Button>
@@ -236,24 +236,29 @@ export function ContributionsPage({
       </div>
 
       {/* Total Fund & Share Summary */}
-      <Card className="border-[#124D3E]/15 bg-[#124D3E] text-white dark:bg-[#132922]">
-        <CardContent className="p-4 sm:p-5 flex items-center justify-between gap-3">
+      <div
+        className="rounded-[26px] p-5 sm:p-6 text-white shadow-[0_12px_28px_rgba(17,17,17,0.14)] border border-white/10"
+        style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+      >
+        <div className="flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-medium text-white/75">Money Collected</p>
-            <p className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums mt-0.5">
+            <p className="text-xs font-medium uppercase tracking-wider text-white/55">
+              Money Collected
+            </p>
+            <p className="font-display text-3xl sm:text-4xl font-extrabold tabular-nums mt-1">
               {formatCurrency(totalFundMinor, currencyCode)}
             </p>
           </div>
-          <div className="text-right text-xs text-[#E3F1EB]">
-            <p className="font-semibold">
+          <div className="text-right text-xs text-white/75">
+            <p className="font-semibold text-white">
               {tripMembers.length} {tripMembers.length === 1 ? 'member' : 'members'}
             </p>
-            <p className="opacity-85">
+            <p className="mt-0.5 text-white/60">
               Share {formatCurrency(activeSummary?.averageExpensePerPersonMinor ?? 0, currencyCode)}/person
             </p>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
 
       {!isActiveTripAdmin && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/60 px-3.5 py-2.5 text-xs font-medium text-[var(--muted-foreground)]">
@@ -285,8 +290,8 @@ export function ContributionsPage({
       {tripMembers.length === 0 ? (
         <Card>
           <CardContent className="p-8 text-center space-y-3">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#DCEFE5] text-[#134E3D]">
-              <Users className="h-6 w-6" />
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
+              <Users className="h-6 w-6" strokeWidth={1.75} />
             </div>
             <p className="font-display text-lg font-bold">No members yet</p>
             <p className="text-sm text-[var(--muted-foreground)]">
@@ -356,7 +361,7 @@ export function ContributionsPage({
                       aria-label={`Edit ${member.fullName}`}
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full -ml-1 hover:bg-[var(--muted)]/50 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
                     >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#DCEFE5] text-xs font-bold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F3F3F3] text-xs font-bold text-[#111111] dark:bg-[#292929] dark:text-white">
                         {initials || 'M'}
                       </span>
                     </button>
@@ -367,12 +372,12 @@ export function ContributionsPage({
                           type="button"
                           disabled={isReadOnly}
                           onClick={() => onEditMember(member)}
-                          className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#124D3E] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
+                          className="block max-w-full truncate text-left text-sm font-semibold hover:underline disabled:hover:no-underline cursor-pointer disabled:cursor-default"
                         >
                           {member.fullName}
                         </button>
                         {(member.role === 'admin' || member.userId === activeTrip.organizerId) && (
-                          <span className="shrink-0 rounded-full bg-[#E3F1EB] px-2 py-0.5 text-[10px] font-bold text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                          <span className="shrink-0 rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-bold text-white dark:bg-white dark:text-[#111111]">
                             Admin
                           </span>
                         )}
@@ -412,7 +417,7 @@ export function ContributionsPage({
                         value={value}
                         onChange={(e) => handleAmountChange(member.id, e.target.value)}
                         onBlur={() => handleAmountBlur(member.id)}
-                        className="min-h-[44px] w-full rounded-xl border border-[var(--border)] bg-[var(--background)] pl-6 pr-2.5 sm:pl-7 sm:pr-3 py-2 text-right text-sm font-bold tabular-nums text-[var(--foreground)] placeholder:font-normal placeholder:text-[#7A8780] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#134E3D] disabled:opacity-60 transition-smooth"
+                        className="min-h-[44px] w-full rounded-2xl border border-[var(--border)] bg-[var(--background)] pl-6 pr-2.5 sm:pl-7 sm:pr-3 py-2 text-right text-sm font-bold tabular-nums text-[var(--foreground)] placeholder:font-normal placeholder:text-[#888888] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] dark:focus-visible:ring-white disabled:opacity-60 transition-smooth"
                       />
                     </div>
 
@@ -461,7 +466,7 @@ export function ContributionsPage({
           type="button"
           variant="secondary"
           size="lg"
-          className="w-full rounded-2xl min-h-[48px]"
+          className="w-full rounded-full min-h-[48px]"
           onClick={onAddMember}
         >
           <UserPlus className="h-4 w-4" />

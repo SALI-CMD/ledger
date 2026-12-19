@@ -170,8 +170,8 @@ export function AuthScreen() {
       <div className="w-full max-w-md space-y-4">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#134E3D] text-white shadow-sm">
-            <Wallet className="h-7 w-7" />
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-3xl bg-[#111111] text-white shadow-sm dark:bg-white dark:text-[#111111]">
+            <Wallet className="h-7 w-7" strokeWidth={1.75} />
           </div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight">
             TripLedger
@@ -182,17 +182,17 @@ export function AuthScreen() {
         </div>
 
         {pendingInvitePreview?.valid && pendingInvitePreview.tripName && (
-          <div className="rounded-2xl border border-[#134E3D]/25 bg-[#DCEFE5]/80 p-3.5 text-xs text-[#134E3D] dark:border-[#2D8A6B]/40 dark:bg-[#193229] dark:text-[#BCE3D1]">
+          <div className="rounded-3xl border border-[var(--border)] bg-[#F3F3F3] p-4 text-xs text-[#111111] dark:bg-[#1E1E1E] dark:text-white">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#134E3D] text-white dark:bg-[#2D8A6B]">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
                   <Link2 className="h-3.5 w-3.5" />
                 </div>
                 <div className="space-y-0.5">
                   <p className="font-bold text-sm">
                     Invited to {pendingInvitePreview.tripName}
                   </p>
-                  <p className="text-[var(--muted-foreground)] dark:text-[#BCE3D1]/80">
+                  <p className="text-[var(--muted-foreground)]">
                     Sign in or create an account with email and password to join this shared trip.
                   </p>
                 </div>
@@ -212,7 +212,7 @@ export function AuthScreen() {
           <CardContent className="p-5 sm:p-6 space-y-5">
             {isPasswordRecovery ? (
               <div className="space-y-1 text-center">
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
                   <KeyRound className="h-5 w-5" />
                 </div>
                 <h2 className="font-display text-lg font-bold">Set New Password</h2>
@@ -273,7 +273,7 @@ export function AuthScreen() {
             )}
 
             {info && (
-              <div className="rounded-xl border border-[#DCEFE5] bg-[#DCEFE5]/60 px-3.5 py-2.5 text-xs font-medium text-[#134E3D] dark:border-[#193229] dark:bg-[#193229] dark:text-[#BCE3D1]">
+              <div className="rounded-2xl border border-[var(--border)] bg-[#F3F3F3] px-3.5 py-2.5 text-xs font-medium text-[#111111] dark:bg-[#222222] dark:text-white">
                 {info}
               </div>
             )}
@@ -330,7 +330,7 @@ export function AuthScreen() {
                           setTab('forgot');
                           resetMessages();
                         }}
-                        className="text-xs font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+                        className="text-xs font-semibold text-[#111111] hover:underline dark:text-white cursor-pointer"
                       >
                         Forgot password?
                       </button>
@@ -379,7 +379,7 @@ export function AuthScreen() {
                     type="checkbox"
                     checked={rememberMe}
                     onChange={(e) => setRememberMe(e.target.checked)}
-                    className="h-4 w-4 rounded border-[var(--border)] accent-[#134E3D]"
+                    className="h-4 w-4 rounded border-[var(--border)] accent-[#111111]"
                   />
                   <span>Remember me on this device</span>
                 </label>
@@ -471,7 +471,7 @@ export function AuthScreen() {
                 <InstallAppButton
                   variant="outline"
                   label="Install App"
-                  className="w-full border-[#134E3D]/35 text-[#134E3D] hover:bg-[#DCEFE5]/60 dark:border-[#2D8A6B]/50 dark:text-[#6EE7B7]"
+                  className="w-full rounded-full"
                 />
               </div>
             )}
@@ -479,8 +479,8 @@ export function AuthScreen() {
         </Card>
 
         {/* Visible Read-Only Share Notice */}
-        <div className="flex items-start gap-2.5 rounded-2xl border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-xs text-[var(--foreground)] shadow-xs">
-          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[#134E3D] dark:text-[#6EE7B7]" />
+        <div className="flex items-start gap-2.5 rounded-3xl border border-[var(--border)] bg-[#F3F3F3] dark:bg-[#1A1A1A] px-4 py-3 text-xs text-[var(--foreground)]">
+          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
           <p>
             <strong>Joining a trip?</strong> Members with a shared trip report link can view expenses and settlements directly without creating an account.
           </p>

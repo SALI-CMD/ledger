@@ -94,7 +94,7 @@ export function AddMemberModal({
       >
         <DialogHeader>
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
               <UserPlus className="h-4 w-4" />
             </div>
             <DialogTitle>{editingMember ? 'Edit member' : 'Add member'}</DialogTitle>
@@ -158,7 +158,7 @@ export function AddMemberModal({
                     className={cn(
                       'min-h-[44px] rounded-xl border px-4 py-2 text-sm font-semibold transition-smooth cursor-pointer',
                       selected
-                        ? 'border-[#134E3D] bg-[#134E3D] text-white'
+                        ? 'border-[#111111] bg-[#111111] text-white dark:border-white dark:bg-white dark:text-[#111111]'
                         : 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--muted)]'
                     )}
                   >

@@ -17,7 +17,7 @@ export function Toaster() {
             {t.variant === 'error' ? (
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
             ) : (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#134E3D] dark:text-[#2D8A6B]" />
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#111111] dark:text-white" />
             )}
             <div className="min-w-0">
               <p className="text-sm font-semibold truncate">{t.title}</p>
@@ -36,7 +36,7 @@ export function Toaster() {
                   t.undoAction?.();
                   dismissToast(t.id);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#DCEFE5] px-2.5 py-1 text-xs font-semibold text-[#134E3D] hover:bg-[#CBE6D8] cursor-pointer"
+                className="inline-flex items-center gap-1 rounded-full bg-[#F3F3F3] px-2.5 py-1 text-xs font-semibold text-[#111111] hover:bg-[#E5E5E5] dark:bg-[#292929] dark:text-white cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
                 Undo

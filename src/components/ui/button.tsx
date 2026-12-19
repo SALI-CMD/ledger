@@ -4,28 +4,28 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-xl text-sm font-semibold transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#124D3E] focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] cursor-pointer',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-2xl text-sm font-semibold transition-smooth focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111111] dark:focus-visible:ring-white focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 active:scale-[0.98] cursor-pointer',
   {
     variants: {
       variant: {
         default:
-          'bg-[#124D3E] text-white hover:bg-[#0E3D31] shadow-xs dark:bg-[#2D8A6B] dark:hover:bg-[#247358]',
+          'bg-[#111111] text-white hover:bg-[#292929] shadow-[0_2px_8px_rgba(17,17,17,0.12)] dark:bg-white dark:text-[#111111] dark:hover:bg-[#E5E5E5]',
         secondary:
-          'bg-[#E3F1EB] text-[#124D3E] hover:bg-[#D2E8DF] dark:bg-[#193229] dark:text-[#BCE3D1] dark:hover:bg-[#214237]',
+          'bg-[#F3F3F3] text-[#111111] hover:bg-[#E5E5E5] dark:bg-[#292929] dark:text-white dark:hover:bg-[#383838]',
         outline:
-          'border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--muted)]',
+          'border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[#F3F3F3] dark:hover:bg-[#222222]',
         ghost:
-          'text-[var(--foreground)] hover:bg-[var(--muted)]',
+          'text-[var(--foreground)] hover:bg-[#F3F3F3] dark:hover:bg-[#222222]',
         destructive:
           'bg-red-600 text-white hover:bg-red-700 shadow-sm',
         destructiveOutline:
-          'border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-400',
+          'border border-[var(--border)] bg-[var(--card)] text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/30',
       },
       size: {
-        default: 'min-h-[44px] px-4 py-2.5',
-        sm: 'min-h-[36px] rounded-lg px-3 text-xs',
-        lg: 'min-h-[48px] px-6 text-base',
-        icon: 'h-10 w-10',
+        default: 'min-h-[44px] px-5 py-2.5',
+        sm: 'min-h-[36px] rounded-xl px-3.5 text-xs',
+        lg: 'min-h-[52px] rounded-full px-6 text-base',
+        icon: 'h-10 w-10 rounded-full',
       },
     },
     defaultVariants: {
