@@ -176,3 +176,81 @@ export function fileToDataUrl(file: File, maxDimension = 1200): Promise<string> 
     reader.readAsDataURL(file);
   });
 }
+
+export const PRODUCTION_APP_URL = 'https://ledger-delta-sable.vercel.app';
+
+export function getPublicAppOrigin(): string {
+  const configured =
+    typeof import.meta !== 'undefined' && import.meta.env?.VITE_PUBLIC_SITE_URL
+      ? String(import.meta.env.VITE_PUBLIC_SITE_URL).trim().replace(/\/+$/, '')
+      : '';
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return window.location.origin;
+    }
+  }
+  return PRODUCTION_APP_URL;
+}
+
+export function slugifyTripName(name: string): string {
+  const slug = name
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24)
+    .replace(/-+$/g, '');
+  return slug || 'trip';
+}
+
+export function generateShortSecureSuffix(length = 8): string {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += chars[bytes[i] % chars.length];
+  }
+  return out;
+}
+
+export function generateTripInviteToken(tripName: string): string {
+  return `${slugifyTripName(tripName)}-${generateShortSecureSuffix(8)}`;
+}
+
+export function buildTripInviteUrl(inviteToken: string): string {
+  return `${getPublicAppOrigin()}/join/${encodeURIComponent(inviteToken)}`;
+}
+
+export function extractInviteTokenOrCode(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return '';
+  try {
+    if (trimmed.includes('://') || trimmed.startsWith('/') || trimmed.includes('?')) {
+      const parsed = new URL(
+        trimmed.startsWith('http')
+          ? trimmed
+          : `https://example.com/${trimmed.replace(/^\/+/, '')}`
+      );
+      const pathMatch = parsed.pathname.match(/^\/join\/([^/?#]+)/i);
+      if (pathMatch?.[1]) {
+        return decodeURIComponent(pathMatch[1]).trim();
+      }
+      const qToken = parsed.searchParams.get('invite') || parsed.searchParams.get('join');
+      if (qToken) return qToken.trim();
+    }
+  } catch {
+    // Fallback to raw value
+  }
+  return trimmed;
+}

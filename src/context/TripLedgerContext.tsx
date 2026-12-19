@@ -15,6 +15,7 @@ import {
   forgetSyncedTripId,
   getPendingSyncItems,
   getSyncEntityId,
+  loadLocalSessionUser,
   loadUserScopedData,
   markTripsSynced,
   mergeRemoteAndLocalData,
@@ -29,12 +30,20 @@ import {
   type UserScopedData,
 } from '@/lib/offlineDb';
 import {
+  getRememberMePreference,
+  hasStoredSupabaseSession,
   isSupabaseConfigured,
   setRememberMePreference,
   supabase,
 } from '@/lib/supabase';
 import { fetchUserDataWithStatus } from '@/lib/supabaseSync';
-import { generateId, sha256Hex } from '@/lib/utils';
+import {
+  extractInviteTokenOrCode,
+  generateId,
+  generateTripInviteToken,
+  getPublicAppOrigin,
+  sha256Hex,
+} from '@/lib/utils';
 import type {
   ActivityLog,
   Category,
@@ -65,6 +74,7 @@ export type SessionKind = 'signed_out' | 'authenticated';
 
 interface TripLedgerContextValue {
   isReady: boolean;
+  isCloudSynced: boolean;
   isOnline: boolean;
   pendingSyncCount: number;
   failedSyncCount: number;
@@ -335,40 +345,64 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
 const PENDING_INVITE_KEY = 'triple_ledger_pending_invite';
 
 function extractInviteCodeOrToken(rawInput: string): string {
-  const trimmed = rawInput.trim();
-  if (!trimmed) return '';
-  try {
-    if (/^https?:\/\//i.test(trimmed)) {
-      const parsed = new URL(trimmed);
-      return (parsed.searchParams.get('invite') || parsed.searchParams.get('join') || '').trim();
-    }
-  } catch {
-    // treat as raw code/token
-  }
-  return trimmed;
+  return extractInviteTokenOrCode(rawInput);
 }
 
-function readInitialInviteParam(): string | null {
+function readInviteTokenFromCurrentUrl(): string | null {
   if (typeof window === 'undefined') return null;
   try {
     const url = new URL(window.location.href);
-    const param = (url.searchParams.get('invite') || url.searchParams.get('join') || '').trim();
-    if (param) {
-      safeSetLocalStorage(PENDING_INVITE_KEY, param);
+    const pathMatch = url.pathname.match(/^\/join\/([^/?#]+)/i);
+    if (pathMatch?.[1]) {
+      return decodeURIComponent(pathMatch[1]).trim() || null;
+    }
+    const queryParam = (url.searchParams.get('invite') || url.searchParams.get('join') || '').trim();
+    return queryParam || null;
+  } catch {
+    return null;
+  }
+}
+
+function clearInviteUrlFromAddressBar(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    let nextPathname = url.pathname;
+    if (/^\/join(\/.*)?$/i.test(nextPathname)) {
+      nextPathname = '/';
+      changed = true;
+    }
+    if (url.searchParams.has('invite')) {
       url.searchParams.delete('invite');
+      changed = true;
+    }
+    if (url.searchParams.has('join')) {
       url.searchParams.delete('join');
+      changed = true;
+    }
+    if (changed) {
       const nextSearch = url.searchParams.toString();
       window.history.replaceState(
         {},
         '',
-        `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`
+        `${nextPathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`
       );
-      return param;
     }
-    return safeGetLocalStorage(PENDING_INVITE_KEY);
   } catch {
-    return safeGetLocalStorage(PENDING_INVITE_KEY);
+    // ignore URL cleanup failure
   }
+}
+
+function readInitialInviteParam(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromUrl = readInviteTokenFromCurrentUrl();
+  if (fromUrl) {
+    // Preserve the /join/... URL in the address bar until authentication & join complete
+    safeSetLocalStorage(PENDING_INVITE_KEY, fromUrl);
+    return fromUrl;
+  }
+  return safeGetLocalStorage(PENDING_INVITE_KEY);
 }
 
 function generateJoinCode(): string {
@@ -385,6 +419,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const [user, setUser] = useState<UserProfile | null>(null);
   const [data, setData] = useState<UserScopedData>(createEmptyUserData);
   const [isReady, setIsReady] = useState(false);
+  const [isCloudSynced, setIsCloudSynced] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -418,6 +453,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
   const lastRemoteRefreshRef = useRef(0);
+  const cloudHydrateInFlightRef = useRef<string | null>(null);
   const retryAttemptRef = useRef(0);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -1022,54 +1058,22 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const isSameUser = hydratedUserIdRef.current === profile.id;
       hydratedUserIdRef.current = profile.id;
 
-      let resolvedProfile = { ...profile };
+      const resolvedProfile = { ...profile };
 
-      // Check existing public.users profile in Supabase for custom display name & default currency
-      if (isSupabaseConfigured && supabase) {
-        try {
-          if (typeof navigator === 'undefined' || navigator.onLine) {
-            const remoteUser = await withTimeout<{
-              full_name?: string | null;
-              default_currency?: string | null;
-            } | null>(
-              Promise.resolve(
-                supabase
-                  .from('users')
-                  .select('full_name, default_currency')
-                  .eq('id', resolvedProfile.id)
-                  .maybeSingle()
-              ).then((res) => (res.data as { full_name?: string | null; default_currency?: string | null } | null) ?? null),
-              2000,
-              null
-            );
-            if (remoteUser?.full_name?.trim()) {
-              resolvedProfile = {
-                ...resolvedProfile,
-                fullName: remoteUser.full_name.trim(),
-              };
-            }
-            if (remoteUser?.default_currency) {
-              resolvedProfile = {
-                ...resolvedProfile,
-                defaultCurrency: remoteUser.default_currency,
-              };
-            }
-          }
-        } catch {
-          // ignore
-        }
-      }
-
-      // 1. Update active session identity; clear previous user's in-memory data if switching accounts
+      // 1. Update active session identity immediately and persist local session snapshot
       setAuthError(null);
       setSessionKind('authenticated');
       setUser(resolvedProfile);
+      if (getRememberMePreference()) {
+        saveLocalSessionUser(resolvedProfile);
+      }
       if (!isSameUser) {
         setData(createEmptyUserData());
+        setIsCloudSynced(false);
       }
       stripAuthCallbackCodeFromUrl();
 
-      // 2. Load this user's own namespaced offline state
+      // 2. Load this user's own namespaced offline state without blocking app readiness
       let localData = await withTimeout(
         loadUserScopedData(resolvedProfile.id),
         2000,
@@ -1151,44 +1155,89 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const queue = await withTimeout(getPendingSyncItems(resolvedProfile.id), 1500, []);
       setPendingSyncCount(queue.length);
       setFailedSyncCount(queue.filter((i) => Boolean(i.lastError)).length);
+      setIsReady(true);
 
-      // 3. Ensure profile exists in public.users, flush offline mutations, and fetch & merge cloud data
-      if (isSupabaseConfigured && supabase) {
+      // 3. Background cloud sync: never block auth readiness on REST calls
+      if (!isSupabaseConfigured || !supabase || (typeof navigator !== 'undefined' && !navigator.onLine)) {
+        setIsCloudSynced(true);
+        return;
+      }
+
+      if (cloudHydrateInFlightRef.current === resolvedProfile.id) {
+        return;
+      }
+      cloudHydrateInFlightRef.current = resolvedProfile.id;
+
+      try {
+        let updatedProfile = resolvedProfile;
         try {
-          if (typeof navigator === 'undefined' || navigator.onLine) {
-            await withTimeout(
-              Promise.resolve(
-                supabase.from('users').upsert(
-                  {
-                    id: resolvedProfile.id,
-                    email: resolvedProfile.email,
-                    full_name: resolvedProfile.fullName,
-                    avatar_url: resolvedProfile.avatarUrl ?? null,
-                  },
-                  { onConflict: 'id' }
-                )
-              ),
-              2500,
-              null
-            );
-
-            if (queue.length > 0) {
-              await flushSyncQueueForUser(resolvedProfile.id, {
-                notify: false,
-                profile: resolvedProfile,
-                localSnapshot: localData,
-              });
+          const remoteUser = await withTimeout<{
+            full_name?: string | null;
+            default_currency?: string | null;
+          } | null>(
+            Promise.resolve(
+              supabase
+                .from('users')
+                .select('full_name, default_currency')
+                .eq('id', resolvedProfile.id)
+                .maybeSingle()
+            ).then((res) => (res.data as { full_name?: string | null; default_currency?: string | null } | null) ?? null),
+            2500,
+            null
+          );
+          if (remoteUser?.full_name?.trim() || remoteUser?.default_currency) {
+            updatedProfile = {
+              ...updatedProfile,
+              ...(remoteUser.full_name?.trim() ? { fullName: remoteUser.full_name.trim() } : {}),
+              ...(remoteUser.default_currency ? { defaultCurrency: remoteUser.default_currency } : {}),
+            };
+            if (hydratedUserIdRef.current === updatedProfile.id) {
+              setUser(updatedProfile);
+              if (getRememberMePreference()) {
+                saveLocalSessionUser(updatedProfile);
+              }
             }
-
-            await pullAndMergeCloudData(resolvedProfile.id, {
-              localSnapshot: localData,
-              profile: resolvedProfile,
-            });
           }
-          lastRemoteRefreshRef.current = Date.now();
         } catch {
-          // Keep local offline state when network or remote fetch fails
+          // ignore remote profile lookup errors
         }
+
+        await withTimeout(
+          Promise.resolve(
+            supabase.from('users').upsert(
+              {
+                id: updatedProfile.id,
+                email: updatedProfile.email,
+                full_name: updatedProfile.fullName,
+                avatar_url: updatedProfile.avatarUrl ?? null,
+              },
+              { onConflict: 'id' }
+            )
+          ),
+          2500,
+          null
+        );
+
+        if (queue.length > 0) {
+          await flushSyncQueueForUser(updatedProfile.id, {
+            notify: false,
+            profile: updatedProfile,
+            localSnapshot: localData,
+          });
+        }
+
+        await pullAndMergeCloudData(updatedProfile.id, {
+          localSnapshot: localData,
+          profile: updatedProfile,
+        });
+        lastRemoteRefreshRef.current = Date.now();
+      } catch {
+        // Keep local offline state when network or remote fetch fails
+      } finally {
+        if (cloudHydrateInFlightRef.current === resolvedProfile.id) {
+          cloudHydrateInFlightRef.current = null;
+        }
+        setIsCloudSynced(true);
       }
     },
     [flushSyncQueueForUser, pullAndMergeCloudData]
@@ -1196,7 +1245,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const clearSignedOutState = useCallback(() => {
     hydratedUserIdRef.current = null;
+    cloudHydrateInFlightRef.current = null;
     setSessionKind('signed_out');
+    setIsCloudSynced(false);
     setUser(null);
     setData(createEmptyUserData());
     setPendingSyncCount(0);
@@ -1206,12 +1257,24 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     saveLocalSessionUser(null);
   }, []);
 
-  // Initial load: purge legacy unscoped storage, then restore active user session
+  // Initial load: purge legacy unscoped storage, then restore active persistent Supabase session
   useEffect(() => {
     let mounted = true;
+    let initSettled = false;
+
     const failSafeTimer = setTimeout(() => {
-      if (mounted) setIsReady(true);
-    }, 3500);
+      if (!mounted || initSettled) return;
+      initSettled = true;
+      if (hasStoredSupabaseSession()) {
+        const cachedUser = loadLocalSessionUser();
+        if (cachedUser) {
+          void hydrateAuthenticatedUser(cachedUser);
+          return;
+        }
+      }
+      clearSignedOutState();
+      setIsReady(true);
+    }, 10000);
 
     (async () => {
       try {
@@ -1219,22 +1282,39 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         if (!mounted) return;
 
         if (isSupabaseConfigured && supabase) {
-          const sessionRes = await withTimeout(
-            supabase.auth.getSession(),
-            2500,
-            { data: { session: null }, error: null }
-          );
-          if (sessionRes.data.session?.user && mounted) {
+          const sessionRes = await supabase.auth.getSession();
+          if (!mounted) return;
+
+          if (sessionRes.data.session?.user) {
             await hydrateAuthenticatedUser(mapSupabaseUser(sessionRes.data.session.user));
-          } else if (mounted) {
+          } else if (hasStoredSupabaseSession()) {
+            // Token refresh failed transiently (e.g., offline startup); keep cached user signed in
+            const cachedUser = loadLocalSessionUser();
+            if (cachedUser) {
+              await hydrateAuthenticatedUser(cachedUser);
+            } else {
+              clearSignedOutState();
+            }
+          } else {
             clearSignedOutState();
           }
         } else {
-          if (mounted) clearSignedOutState();
+          clearSignedOutState();
         }
       } catch {
-        if (mounted) clearSignedOutState();
+        if (!mounted) return;
+        if (hasStoredSupabaseSession()) {
+          const cachedUser = loadLocalSessionUser();
+          if (cachedUser) {
+            await hydrateAuthenticatedUser(cachedUser);
+          } else {
+            clearSignedOutState();
+          }
+        } else {
+          clearSignedOutState();
+        }
       } finally {
+        initSettled = true;
         clearTimeout(failSafeTimer);
         if (mounted) setIsReady(true);
       }
@@ -1248,31 +1328,41 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
           if (event === 'PASSWORD_RECOVERY') {
             setIsPasswordRecovery(true);
             if (session?.user) {
-              setSessionKind('authenticated');
-              setUser(mapSupabaseUser(session.user));
-              stripAuthCallbackCodeFromUrl();
+              void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
             }
+            setIsReady(true);
             return;
           }
-          if (event === 'SIGNED_OUT' || !session?.user) {
+          if (event === 'SIGNED_OUT') {
             setIsPasswordRecovery(false);
             clearSignedOutState();
+            setIsReady(true);
             return;
           }
-          if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
-            if (
-              initialAuthUrl.isEmailVerified &&
-              event === 'SIGNED_IN' &&
-              !emailVerifiedNoticeShownRef.current
-            ) {
-              emailVerifiedNoticeShownRef.current = true;
-              pushToast({
-                title: 'Email verified',
-                description: 'Your account is active. Welcome to TripLedger!',
-                variant: 'success',
-              });
+          if (
+            event === 'SIGNED_IN' ||
+            event === 'TOKEN_REFRESHED' ||
+            event === 'USER_UPDATED' ||
+            event === 'INITIAL_SESSION'
+          ) {
+            if (session?.user) {
+              if (
+                initialAuthUrl.isEmailVerified &&
+                event === 'SIGNED_IN' &&
+                !emailVerifiedNoticeShownRef.current
+              ) {
+                emailVerifiedNoticeShownRef.current = true;
+                pushToast({
+                  title: 'Email verified',
+                  description: 'Your account is active. Welcome to TripLedger!',
+                  variant: 'success',
+                });
+              }
+              void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
+            } else if (event === 'INITIAL_SESSION' && initSettled && !hasStoredSupabaseSession()) {
+              clearSignedOutState();
+              setIsReady(true);
             }
-            void hydrateAuthenticatedUser(mapSupabaseUser(session.user));
           }
         });
         unsubscribe = () => listener.subscription.unsubscribe();
@@ -1281,9 +1371,19 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }
     }
 
+    const handlePopInvite = () => {
+      const urlInvite = readInviteTokenFromCurrentUrl();
+      if (urlInvite) {
+        safeSetLocalStorage(PENDING_INVITE_KEY, urlInvite);
+        setPendingInviteToken(urlInvite);
+      }
+    };
+    window.addEventListener('popstate', handlePopInvite);
+
     return () => {
       mounted = false;
       clearTimeout(failSafeTimer);
+      window.removeEventListener('popstate', handlePopInvite);
       unsubscribe?.();
     };
   }, [clearSignedOutState, hydrateAuthenticatedUser, initialAuthUrl.isEmailVerified, pushToast]);
@@ -1598,8 +1698,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         };
       }
 
+      const inviteSuffix = pendingInviteToken
+        ? `/join/${encodeURIComponent(pendingInviteToken)}?type=signup`
+        : '/?type=signup';
       const redirectTo =
-        typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
+        typeof window !== 'undefined' ? `${getPublicAppOrigin()}${inviteSuffix}` : undefined;
       const { data: authRes, error } = await supabase.auth.signUp({
         email: normalizedEmail,
         password,
@@ -1650,8 +1753,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     if (!isSupabaseConfigured || !supabase) {
       return { error: 'Unable to send verification email right now.' };
     }
+    const inviteSuffix = pendingInviteToken
+      ? `/join/${encodeURIComponent(pendingInviteToken)}?type=signup`
+      : '/?type=signup';
     const redirectTo =
-      typeof window !== 'undefined' ? `${window.location.origin}/?type=signup` : undefined;
+      typeof window !== 'undefined' ? `${getPublicAppOrigin()}${inviteSuffix}` : undefined;
     const { error } = await supabase.auth.resend({
       type: 'signup',
       email: normalizedEmail,
@@ -1659,7 +1765,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     });
     if (error) return { error: error.message };
     return {};
-  }, []);
+  }, [pendingInviteToken]);
 
   const sendPasswordReset = useCallback(async (email: string): Promise<{ error?: string }> => {
     const normalizedEmail = email.trim().toLowerCase();
@@ -2867,6 +2973,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const dismissPendingInvite = useCallback(() => {
     setPendingInviteToken(null);
     setPendingInvitePreview(null);
+    clearInviteUrlFromAddressBar();
     try {
       localStorage.removeItem(PENDING_INVITE_KEY);
     } catch {
@@ -2962,10 +3069,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       );
       if (existing) return existing;
 
+      const targetTrip = (dataRef.current.trips ?? []).find((t) => t.id === tripId);
       const inv: TripInvitation = {
         id: generateId('inv'),
         tripId,
-        inviteToken: generateId('tok').replace(/-/g, ''),
+        inviteToken: generateTripInviteToken(targetTrip?.name ?? 'trip'),
         joinCode: generateJoinCode(),
         createdBy: user.id,
         isActive: true,
@@ -2989,10 +3097,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const activeExisting = (dataRef.current.tripInvitations ?? []).filter(
         (inv) => inv.tripId === tripId && inv.isActive
       );
+      const targetTrip = (dataRef.current.trips ?? []).find((t) => t.id === tripId);
       const nextInv: TripInvitation = {
         id: generateId('inv'),
         tripId,
-        inviteToken: generateId('tok').replace(/-/g, ''),
+        inviteToken: generateTripInviteToken(targetTrip?.name ?? 'trip'),
         joinCode: generateJoinCode(),
         createdBy: user.id,
         isActive: true,
@@ -3087,6 +3196,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const value: TripLedgerContextValue = {
     isReady,
+    isCloudSynced,
     isOnline,
     pendingSyncCount,
     failedSyncCount,

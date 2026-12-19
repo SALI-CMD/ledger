@@ -21,7 +21,19 @@ import { TripLedgerProvider, useTripLedger } from '@/context/TripLedgerContext';
 import type { Expense, Member, Trip } from '@/types';
 
 function MainApp() {
-  const { isReady, user, isPasswordRecovery, activeTrip, pendingInviteToken } = useTripLedger();
+  const {
+    isReady,
+    isCloudSynced,
+    user,
+    isPasswordRecovery,
+    activeTrip,
+    trips,
+    setActiveTripId,
+    pendingInviteToken,
+    pendingInvitePreview,
+    dismissPendingInvite,
+    pushToast,
+  } = useTripLedger();
 
   const [shareToken, setShareToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -47,10 +59,37 @@ function MainApp() {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
 
   useEffect(() => {
-    if (user && !isPasswordRecovery && pendingInviteToken) {
+    if (!user || isPasswordRecovery || !pendingInviteToken) return;
+    const previewTripId = pendingInvitePreview?.valid ? pendingInvitePreview.tripId : undefined;
+    const alreadyMember = Boolean(previewTripId && trips.some((t) => t.id === previewTripId));
+
+    if (alreadyMember && previewTripId) {
+      setJoinTripOpen(false);
+      setActiveTripId(previewTripId);
+      setActiveTab('home');
+      dismissPendingInvite();
+      pushToast({
+        title: `Opened ${pendingInvitePreview?.tripName ?? 'shared trip'}`,
+        variant: 'success',
+      });
+      return;
+    }
+
+    // If cloud sync is settled (or preview resolved and user isn't a member yet), open the join prompt directly
+    if (isCloudSynced || (pendingInvitePreview && !pendingInvitePreview.valid)) {
       setJoinTripOpen(true);
     }
-  }, [user, isPasswordRecovery, pendingInviteToken]);
+  }, [
+    user,
+    isPasswordRecovery,
+    isCloudSynced,
+    pendingInviteToken,
+    pendingInvitePreview,
+    trips,
+    setActiveTripId,
+    dismissPendingInvite,
+    pushToast,
+  ]);
 
   useEffect(() => {
     const handlePop = () => {

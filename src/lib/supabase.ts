@@ -54,6 +54,33 @@ export function setRememberMePreference(remember: boolean): void {
   }
 }
 
+export function hasStoredSupabaseSession(): boolean {
+  if (typeof window === 'undefined') return false;
+  const checkStorage = (store: Storage | undefined): boolean => {
+    if (!store) return false;
+    try {
+      for (let i = 0; i < store.length; i++) {
+        const key = store.key(i);
+        if (!key || !key.startsWith('sb-') || !key.endsWith('-auth-token')) continue;
+        const raw = store.getItem(key);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw) as {
+          refresh_token?: string;
+          access_token?: string;
+          user?: { id?: string };
+        } | null;
+        if (parsed && (parsed.refresh_token || (parsed.access_token && parsed.user?.id))) {
+          return true;
+        }
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+  return checkStorage(window.localStorage) || checkStorage(window.sessionStorage);
+}
+
 const memoryFallbackStorage = new Map<string, string>();
 
 const safeAuthStorage = {

@@ -18,28 +18,13 @@ import {
 } from '@/components/ui/dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { formatShortDate } from '@/lib/utils';
+import { extractInviteTokenOrCode, formatShortDate } from '@/lib/utils';
 import type { InvitationPreview } from '@/types';
 
 interface JoinTripModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onJoined?: (tripId: string) => void;
-}
-
-function extractTokenOrCode(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) return '';
-  try {
-    if (trimmed.includes('://') || trimmed.includes('?')) {
-      const url = new URL(trimmed.startsWith('http') ? trimmed : `https://example.com/${trimmed.replace(/^\/+/, '')}`);
-      const token = url.searchParams.get('invite') || url.searchParams.get('join');
-      if (token) return token.trim();
-    }
-  } catch {
-    // Fallback to raw input
-  }
-  return trimmed;
 }
 
 export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalProps) {
@@ -93,9 +78,9 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
 
   const handleCheck = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const cleaned = extractTokenOrCode(inputValue);
+    const cleaned = extractInviteTokenOrCode(inputValue);
     if (!cleaned) {
-      setError('Enter a Join Trip Code or invitation link.');
+      setError('Enter a trip invitation link.');
       return;
     }
     if (!isOnline) {
@@ -119,7 +104,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
   };
 
   const handleJoin = async () => {
-    const cleaned = extractTokenOrCode(inputValue);
+    const cleaned = extractInviteTokenOrCode(inputValue);
     if (!cleaned) return;
     if (!isOnline) {
       setError('Internet connection is required to join a shared trip.');
@@ -154,8 +139,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
         <DialogHeader>
           <DialogTitle>Join Shared Trip</DialogTitle>
           <DialogDescription>
-            Paste a trip invitation link or enter the Join Code (e.g. TL-849201) shared by the
-            trip admin.
+            Paste a trip invitation link shared by the trip admin.
           </DialogDescription>
         </DialogHeader>
 
@@ -168,7 +152,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
 
         <form onSubmit={(e) => void handleCheck(e)} className="space-y-3">
           <div className="space-y-1.5">
-            <Label htmlFor="join-trip-code">Join Code or Invite Link</Label>
+            <Label htmlFor="join-trip-code">Invitation Link</Label>
             <div className="flex gap-2">
               <Input
                 id="join-trip-code"
@@ -177,7 +161,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
                   setInputValue(e.target.value);
                   setError(null);
                 }}
-                placeholder="TL-XXXXXX or https://..."
+                placeholder="https://ledger-delta-sable.vercel.app/join/..."
                 disabled={joining}
               />
               <Button type="submit" variant="outline" disabled={checking || joining || !isOnline}>
