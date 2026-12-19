@@ -302,24 +302,25 @@ export function AppShell({
       {/* Main Content Container */}
       <main
         className={cn(
-          'flex-1 mx-auto w-full max-w-[1040px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pt-8 lg:pb-14',
+          'flex-1 mx-auto w-full max-w-[1040px] pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] lg:pt-8 lg:pb-14',
           activeTab === 'home' && activeTrip
-            ? 'pt-[calc(0.75rem+env(safe-area-inset-top,0px))]'
-            : 'pt-[calc(4.75rem+env(safe-area-inset-top,0px))]'
+            ? 'px-0 pt-0 lg:px-6'
+            : 'px-4 pt-[calc(4.75rem+env(safe-area-inset-top,0px))] sm:px-6'
         )}
       >
+        {children}
         {activeTab === 'home' &&
           activeTrip &&
           (!isOnline || isSyncing || failedSyncCount > 0 || pendingSyncCount > 0) && (
-            <div className="mb-3 flex justify-center lg:hidden">
+            <div className="fixed top-[max(env(safe-area-inset-top,0px),0.5rem)] left-1/2 -translate-x-1/2 z-40 lg:hidden">
               {!isOnline && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111111]/90 px-3 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur-md">
                   <CloudOff className="h-3 w-3" />
                   <span>Offline</span>
                 </span>
               )}
               {isOnline && isSyncing && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
+                <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111111]/90 px-3 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur-md">
                   <RefreshCw className="h-3 w-3 animate-spin" />
                   <span>Syncing</span>
                 </span>
@@ -328,7 +329,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => void syncNow()}
-                  className="inline-flex items-center gap-1 rounded-full bg-red-50 px-3 py-1 text-[11px] font-semibold text-red-700 dark:bg-red-950/50 dark:text-red-300 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full bg-red-600 px-3 py-1 text-[11px] font-semibold text-white shadow-md cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" />
                   <span>Retry sync</span>
@@ -338,7 +339,7 @@ export function AppShell({
                 <button
                   type="button"
                   onClick={() => void syncNow()}
-                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-[#111111]/90 px-3 py-1 text-[11px] font-semibold text-white shadow-md backdrop-blur-md cursor-pointer"
                 >
                   <RefreshCw className="h-3 w-3" />
                   <span>Sync ({pendingSyncCount})</span>
@@ -346,7 +347,6 @@ export function AppShell({
               )}
             </div>
           )}
-        {children}
       </main>
 
       {/* Floating Black Pill Bottom Navigation (Mobile) */}

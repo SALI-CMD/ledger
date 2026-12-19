@@ -157,7 +157,7 @@ export function DashboardPage({
     <div className="space-y-7">
       {/* Main Charcoal-to-Black Gradient Summary Card */}
       <section
-        className="relative overflow-hidden rounded-[36px] px-5 py-6 sm:px-8 sm:py-8 text-white shadow-[0_24px_54px_rgba(0,0,0,0.22)] border border-white/10"
+        className="relative overflow-hidden rounded-b-[36px] lg:rounded-[36px] px-5 pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-7 lg:px-8 lg:py-8 text-white shadow-[0_24px_54px_rgba(0,0,0,0.22)] lg:border lg:border-white/10"
         style={{
           background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)',
         }}
@@ -327,7 +327,7 @@ export function DashboardPage({
       </section>
 
       {/* Recent Expenses on Clean White Background */}
-      <section className="space-y-3.5">
+      <section className="space-y-3.5 px-4 sm:px-6 lg:px-0">
         <div className="flex items-center justify-between px-1">
           <h2 className="font-display text-base font-bold tracking-tight text-[var(--foreground)]">
             Recent Expenses
