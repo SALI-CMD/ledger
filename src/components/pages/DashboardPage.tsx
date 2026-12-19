@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  Calendar,
   ChevronDown,
   Link2,
   Paperclip,
   Plus,
   Share2,
-  Users,
   Wallet,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -204,17 +202,11 @@ export function DashboardPage({
               </h1>
               <ChevronDown className="h-4 w-4 shrink-0 text-white/70 group-hover:text-white transition-smooth" />
             </button>
-            <div className="mt-0.5 flex items-center justify-center gap-2 text-[11px] text-white/60">
-              <span className="inline-flex items-center gap-1">
-                <Calendar className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
-              </span>
-              <span>·</span>
-              <span className="inline-flex items-center gap-1">
-                <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
-                {activeSummary.totalMembers}
-              </span>
-            </div>
+            <p className="mt-0.5 text-[11px] text-white/60">
+              {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)} ·{' '}
+              {activeSummary.totalMembers}{' '}
+              {activeSummary.totalMembers === 1 ? 'member' : 'members'}
+            </p>
           </div>
 
           <div className="flex justify-end">

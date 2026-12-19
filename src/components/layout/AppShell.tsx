@@ -168,8 +168,13 @@ export function AppShell({
 
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)] flex flex-col">
-      {/* Top Bar */}
-      <header className="fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm pt-[env(safe-area-inset-top,0px)]">
+      {/* Top Bar (hidden on mobile Home since avatar + trip switcher live inside the main card) */}
+      <header
+        className={cn(
+          'fixed top-0 inset-x-0 lg:sticky lg:inset-x-auto z-30 border-b border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm pt-[env(safe-area-inset-top,0px)]',
+          activeTab === 'home' && activeTrip ? 'hidden lg:block' : ''
+        )}
+      >
         <div className="mx-auto flex h-14 lg:h-16 max-w-[1040px] items-center justify-between gap-3 px-4 sm:px-6">
           {/* Desktop Brand */}
           <button
@@ -295,7 +300,52 @@ export function AppShell({
       </header>
 
       {/* Main Content Container */}
-      <main className="flex-1 mx-auto w-full max-w-[1040px] px-4 pt-[calc(4.75rem+env(safe-area-inset-top,0px))] pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pt-8 lg:pb-14">
+      <main
+        className={cn(
+          'flex-1 mx-auto w-full max-w-[1040px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom,0px))] sm:px-6 lg:pt-8 lg:pb-14',
+          activeTab === 'home' && activeTrip
+            ? 'pt-[calc(0.75rem+env(safe-area-inset-top,0px))]'
+            : 'pt-[calc(4.75rem+env(safe-area-inset-top,0px))]'
+        )}
+      >
+        {activeTab === 'home' &&
+          activeTrip &&
+          (!isOnline || isSyncing || failedSyncCount > 0 || pendingSyncCount > 0) && (
+            <div className="mb-3 flex justify-center lg:hidden">
+              {!isOnline && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
+                  <CloudOff className="h-3 w-3" />
+                  <span>Offline</span>
+                </span>
+              )}
+              {isOnline && isSyncing && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white">
+                  <RefreshCw className="h-3 w-3 animate-spin" />
+                  <span>Syncing</span>
+                </span>
+              )}
+              {isOnline && !isSyncing && failedSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="inline-flex items-center gap-1 rounded-full bg-red-50 px-3 py-1 text-[11px] font-semibold text-red-700 dark:bg-red-950/50 dark:text-red-300 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Retry sync</span>
+                </button>
+              )}
+              {isOnline && !isSyncing && failedSyncCount === 0 && pendingSyncCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void syncNow()}
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--border)] bg-[#F3F3F3] px-3 py-1 text-[11px] font-semibold text-[#111111] dark:bg-[#292929] dark:text-white cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Sync ({pendingSyncCount})</span>
+                </button>
+              )}
+            </div>
+          )}
         {children}
       </main>
 
