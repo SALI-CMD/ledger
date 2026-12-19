@@ -237,15 +237,15 @@ export function ContributionsPage({
 
       {/* Total Fund & Share Summary */}
       <div
-        className="rounded-[26px] p-5 sm:p-6 text-white shadow-[0_12px_28px_rgba(17,17,17,0.14)] border border-white/10"
-        style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+        className="rounded-[32px] p-5 sm:p-6 text-white shadow-[0_18px_40px_rgba(0,0,0,0.18)] border border-white/10"
+        style={{ background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)' }}
       >
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-white/55">
               Money Collected
             </p>
-            <p className="font-display text-3xl sm:text-4xl font-extrabold tabular-nums mt-1">
+            <p className="font-display text-3xl sm:text-4xl font-extrabold tabular-nums mt-1 bg-gradient-to-b from-white via-[#F0F0F0] to-[#9E9E9E] bg-clip-text text-transparent">
               {formatCurrency(totalFundMinor, currencyCode)}
             </p>
           </div>

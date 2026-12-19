@@ -309,15 +309,15 @@ export function ReportsPage() {
 
       {/* Equal Share Summary Card */}
       <div
-        className="rounded-[28px] p-5 sm:p-6 text-white shadow-[0_14px_34px_rgba(17,17,17,0.16)] border border-white/10"
-        style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+        className="rounded-[32px] p-5 sm:p-7 text-white shadow-[0_18px_40px_rgba(0,0,0,0.18)] border border-white/10"
+        style={{ background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)' }}
       >
         <div className="grid grid-cols-2 gap-4">
           <div>
             <p className="text-xs font-medium uppercase tracking-wider text-white/55">
               Total Expenses
             </p>
-            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
+            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums bg-gradient-to-b from-white via-[#F0F0F0] to-[#9E9E9E] bg-clip-text text-transparent">
               {formatCurrency(summary.totalExpensesMinor, c)}
             </p>
           </div>
@@ -325,7 +325,7 @@ export function ReportsPage() {
             <p className="text-xs font-medium uppercase tracking-wider text-white/55">
               Equal Share / Person
             </p>
-            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums">
+            <p className="mt-1 font-display text-2xl sm:text-4xl font-extrabold tracking-tight tabular-nums bg-gradient-to-b from-white via-[#F0F0F0] to-[#9E9E9E] bg-clip-text text-transparent">
               {formatCurrency(summary.averageExpensePerPersonMinor, c)}
             </p>
           </div>

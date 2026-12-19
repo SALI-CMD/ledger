@@ -299,13 +299,13 @@ export function AppShell({
         {children}
       </main>
 
-      {/* Floating Rounded Black Bottom Navigation (Mobile) */}
-      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(env(safe-area-inset-bottom,0px),0.75rem)]">
+      {/* Floating Black Pill Bottom Navigation (Mobile) */}
+      <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 pointer-events-none flex justify-center px-4 pb-[max(env(safe-area-inset-bottom,0px),0.85rem)]">
         <nav
           aria-label="Mobile Navigation"
-          className="pointer-events-auto mx-auto max-w-md rounded-[28px] bg-[#111111] p-1.5 text-white shadow-[0_12px_32px_rgba(0,0,0,0.28)] border border-white/10"
+          className="pointer-events-auto w-full max-w-[360px] rounded-full bg-[#111111] p-1.5 text-white shadow-[0_16px_40px_rgba(0,0,0,0.34)] border border-white/10"
         >
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-4 items-center gap-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -315,13 +315,13 @@ export function AppShell({
                   type="button"
                   onClick={() => onSelectTab(item.id)}
                   className={cn(
-                    'min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-[22px] px-2 py-1.5 text-[11px] font-semibold transition-smooth cursor-pointer',
+                    'min-h-[48px] flex flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 text-[10px] font-semibold transition-all duration-150 cursor-pointer',
                     active
-                      ? 'bg-white text-[#111111] shadow-sm'
-                      : 'text-white/65 hover:text-white'
+                      ? 'bg-[#2C2C2C] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                      : 'text-[#888888] hover:text-white/80'
                   )}
                 >
-                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.2 : 1.75} />
+                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
                   <span>{item.label}</span>
                 </button>
               );

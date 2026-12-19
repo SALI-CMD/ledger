@@ -185,6 +185,8 @@ function MainApp() {
             }}
             onOpenTripSwitcher={() => setTripSwitcherOpen(true)}
             onOpenExpenses={() => setActiveTab('expenses')}
+            onOpenMembers={() => setActiveTab('members')}
+            onOpenSettings={() => setActiveTab('profile')}
           />
         )}
         {activeTab === 'trips' && (

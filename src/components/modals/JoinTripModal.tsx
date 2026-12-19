@@ -213,8 +213,8 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
         {preview?.valid && preview.tripName && !alreadyJoined && (
           <form noValidate onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-4">
             <div
-              className="rounded-2xl px-4 py-3.5 space-y-1 text-white"
-              style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+              className="rounded-3xl px-4 py-3.5 space-y-1 text-white"
+              style={{ background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)' }}
             >
               <p className="font-display text-base font-extrabold text-white">
                 {preview.tripName}

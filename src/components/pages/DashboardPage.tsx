@@ -1,4 +1,14 @@
-import { Calendar, ChevronDown, Link2, Paperclip, Plus, Share2, Users, Wallet } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Calendar,
+  ChevronDown,
+  Link2,
+  Paperclip,
+  Plus,
+  Share2,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { CategoryIcon } from '@/components/ui/category-icon';
@@ -15,6 +25,8 @@ interface DashboardPageProps {
   onShareTrip: () => void;
   onOpenTripSwitcher: () => void;
   onOpenExpenses: () => void;
+  onOpenMembers: () => void;
+  onOpenSettings: () => void;
 }
 
 export function DashboardPage({
@@ -25,6 +37,8 @@ export function DashboardPage({
   onShareTrip,
   onOpenTripSwitcher,
   onOpenExpenses,
+  onOpenMembers,
+  onOpenSettings,
 }: DashboardPageProps) {
   const {
     user,
@@ -35,6 +49,12 @@ export function DashboardPage({
     tripExpenses,
     tripMembers,
   } = useTripLedger();
+
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [user?.avatarUrl]);
 
   if (!activeTrip || !activeSummary) {
     return (
@@ -57,7 +77,12 @@ export function DashboardPage({
                 <Plus className="h-4 w-4" />
                 Create Trip
               </Button>
-              <Button size="lg" variant="outline" className="min-h-[46px] px-6 rounded-full" onClick={onJoinTrip}>
+              <Button
+                size="lg"
+                variant="outline"
+                className="min-h-[46px] px-6 rounded-full"
+                onClick={onJoinTrip}
+              >
                 <Link2 className="h-4 w-4" />
                 Join Trip
               </Button>
@@ -76,13 +101,25 @@ export function DashboardPage({
   );
   const expenseMap = new Map(tripExpenses.map((e) => [e.id, e]));
   const organizerFirstName = user?.fullName?.split(' ')[0] || 'Organizer';
+  const userInitials =
+    user?.fullName
+      ?.split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('') || 'TL';
+  const showAvatarImg = Boolean(user?.avatarUrl && !avatarFailed);
 
   const currentUserEmail = user?.email?.trim().toLowerCase();
   const currentUserName = user?.fullName?.trim().toLowerCase();
   const matchedMember =
     tripMembers.find((m) => user?.id && m.userId === user.id) ??
-    tripMembers.find((m) => currentUserEmail && m.email?.trim().toLowerCase() === currentUserEmail) ??
-    tripMembers.find((m) => currentUserName && m.fullName.trim().toLowerCase() === currentUserName);
+    tripMembers.find(
+      (m) => currentUserEmail && m.email?.trim().toLowerCase() === currentUserEmail
+    ) ??
+    tripMembers.find(
+      (m) => currentUserName && m.fullName.trim().toLowerCase() === currentUserName
+    );
 
   const mySummary = matchedMember
     ? activeSummary.memberSummaries.find((s) => s.memberId === matchedMember.id)
@@ -115,109 +152,192 @@ export function DashboardPage({
     ? mySummary.allocatedExpenseShareMinor
     : activeSummary.averageExpensePerPersonMinor;
 
+  const canAddFund = isActiveTripAdmin && !isReadOnly;
+  const canShare = isActiveTripAdmin;
+
   return (
-    <div className="space-y-5">
-      {/* Dark Charcoal Gradient Summary Card */}
-      <div
-        className="rounded-[28px] p-5 sm:p-7 text-white shadow-[0_14px_34px_rgba(17,17,17,0.16)] border border-white/10"
-        style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+    <div className="space-y-7">
+      {/* Main Charcoal-to-Black Gradient Summary Card */}
+      <section
+        className="relative overflow-hidden rounded-[36px] px-5 py-6 sm:px-8 sm:py-8 text-white shadow-[0_24px_54px_rgba(0,0,0,0.22)] border border-white/10"
+        style={{
+          background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)',
+        }}
       >
-        {/* Top Row: Trip Switcher & Dates + Admin Share Trip */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1.5">
+        {/* Subtle metallic top sheen */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/30 to-transparent"
+        />
+
+        {/* Top Bar: Profile Avatar (left), Centered Trip Name + Dates, Share Trip (right) */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+          <div className="flex justify-start">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              aria-label="Open account settings"
+              className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-white/10 text-xs font-bold text-white backdrop-blur-sm hover:bg-white/20 transition-smooth cursor-pointer"
+            >
+              {showAvatarImg ? (
+                <img
+                  src={user?.avatarUrl}
+                  alt={user?.fullName || 'Profile'}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                userInitials
+              )}
+            </button>
+          </div>
+
+          <div className="min-w-0 text-center">
             <button
               type="button"
               onClick={onOpenTripSwitcher}
-              className="group inline-flex items-center gap-2 min-w-0 text-left cursor-pointer"
+              className="group inline-flex max-w-[200px] sm:max-w-xs items-center justify-center gap-1.5 rounded-full px-2 py-0.5 hover:bg-white/10 transition-smooth cursor-pointer"
             >
-              <h1 className="font-display text-lg sm:text-xl font-bold tracking-tight text-white truncate">
+              <h1 className="font-display text-base sm:text-lg font-bold tracking-tight text-white truncate">
                 {activeTrip.name}
               </h1>
-              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 group-hover:bg-white/20 transition-smooth">
-                <ChevronDown className="h-3.5 w-3.5" />
-              </span>
+              <ChevronDown className="h-4 w-4 shrink-0 text-white/70 group-hover:text-white transition-smooth" />
             </button>
-
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-white/60">
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+            <div className="mt-0.5 flex items-center justify-center gap-2 text-[11px] text-white/60">
+              <span className="inline-flex items-center gap-1">
+                <Calendar className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                 {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
               </span>
               <span>·</span>
               <span className="inline-flex items-center gap-1">
-                <Users className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
-                {activeSummary.totalMembers}{' '}
-                {activeSummary.totalMembers === 1 ? 'member' : 'members'}
+                <Users className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                {activeSummary.totalMembers}
               </span>
             </div>
           </div>
 
-          {isActiveTripAdmin && (
-            <button
-              type="button"
-              onClick={onShareTrip}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition-smooth cursor-pointer"
-            >
-              <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Share Trip</span>
-            </button>
-          )}
+          <div className="flex justify-end">
+            {canShare ? (
+              <button
+                type="button"
+                onClick={onShareTrip}
+                aria-label="Share Trip"
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-2 text-xs font-semibold text-white backdrop-blur-sm hover:bg-white/20 transition-smooth cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span className="hidden sm:inline">Share Trip</span>
+              </button>
+            ) : (
+              <div className="h-10 w-10" aria-hidden="true" />
+            )}
+          </div>
         </div>
 
-        {/* Main Focus Figure: Total Spent */}
-        <div className="mt-6 sm:mt-7">
-          <p className="text-xs font-medium uppercase tracking-wider text-white/55">
+        {/* Hero Amount with Silver-White Gradient Effect */}
+        <div className="mt-7 sm:mt-8 text-center">
+          <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-white/55">
             Total Spent
           </p>
-          <p className="mt-1 font-display text-4xl sm:text-5xl font-extrabold tracking-tight text-white tabular-nums">
+          <p className="mt-1.5 font-display text-5xl sm:text-6xl font-extrabold tracking-tight tabular-nums bg-gradient-to-b from-white via-[#F0F0F0] to-[#9E9E9E] bg-clip-text text-transparent">
             {formatCurrency(activeSummary.totalExpensesMinor, c)}
           </p>
         </div>
 
         {/* Secondary Figures: Money Collected, Money Left, My Expense Share */}
-        <div className="mt-6 grid grid-cols-3 gap-3 sm:gap-6 border-t border-white/10 pt-4">
+        <div className="mt-6 mx-auto grid max-w-md grid-cols-3 gap-2 sm:gap-4 text-center">
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-white/55 truncate">Money Collected</p>
-            <p className="mt-0.5 font-display text-sm sm:text-base font-bold text-white tabular-nums truncate">
+            <p className="text-[11px] font-medium text-white/50 truncate">Money Collected</p>
+            <p className="mt-0.5 font-display text-sm sm:text-base font-semibold text-white/90 tabular-nums truncate">
               {formatCurrency(activeSummary.totalCollectedFundMinor, c)}
             </p>
           </div>
-          <div className="min-w-0">
-            <p className="text-[11px] font-medium text-white/55 truncate">Money Left</p>
+          <div className="min-w-0 border-x border-white/10 px-2">
+            <p className="text-[11px] font-medium text-white/50 truncate">Money Left</p>
             <p
-              className={`mt-0.5 font-display text-sm sm:text-base font-bold tabular-nums truncate ${
-                balanceNegative ? 'text-red-300' : 'text-white'
+              className={`mt-0.5 font-display text-sm sm:text-base font-semibold tabular-nums truncate ${
+                balanceNegative ? 'text-red-300' : 'text-white/90'
               }`}
             >
               {formatCurrency(activeSummary.availablePooledBalanceMinor, c)}
             </p>
           </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-white/55 truncate">My Expense Share</p>
-            <p className="mt-0.5 font-display text-sm sm:text-base font-bold text-white tabular-nums truncate">
+            <p className="text-[11px] font-medium text-white/50 truncate">My Share</p>
+            <p className="mt-0.5 font-display text-sm sm:text-base font-semibold text-white/90 tabular-nums truncate">
               {formatCurrency(myShareMinor, c)}
             </p>
           </div>
         </div>
-      </div>
 
-      {/* Prominent Rounded Add Expense Button */}
-      {!isReadOnly && (
-        <Button
-          variant="default"
-          size="lg"
-          className="w-full min-h-[54px] rounded-full text-base font-bold"
-          onClick={onAddExpense}
-        >
-          <Plus className="h-5 w-5" strokeWidth={2.2} />
-          Add Expense
-        </Button>
-      )}
+        {/* Three Horizontally Aligned Centered Action Buttons Inside Main Card */}
+        <div className="mt-7 flex items-center justify-center gap-3.5 sm:gap-6">
+          {/* Left: Add Fund */}
+          <div
+            className={`rounded-full p-[1px] bg-gradient-to-b from-white/30 to-white/5 ${
+              canAddFund ? '' : 'opacity-45'
+            }`}
+          >
+            <button
+              type="button"
+              disabled={!canAddFund}
+              onClick={onOpenMembers}
+              title={
+                !isActiveTripAdmin
+                  ? 'Only the trip admin can add funds'
+                  : isReadOnly
+                    ? 'Trip is closed'
+                    : 'Add or update member fund'
+              }
+              className="min-h-[42px] min-w-[98px] sm:min-w-[116px] rounded-full bg-[#1C1C1C]/90 px-4 py-2 text-xs font-semibold text-white/90 backdrop-blur-md hover:bg-[#2A2A2A] active:scale-[0.97] disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              Add Fund
+            </button>
+          </div>
 
-      {/* Recent Expenses */}
-      <section className="space-y-3 pt-1">
+          {/* Center: 64px Metallic Circular Plus (+) Button for Add Expense */}
+          <button
+            type="button"
+            disabled={isReadOnly}
+            onClick={onAddExpense}
+            aria-label="Add Expense"
+            title={isReadOnly ? 'Trip is closed' : 'Add Expense'}
+            style={{
+              background:
+                'linear-gradient(145deg, #424242 0%, #1F1F1F 55%, #0E0E0E 100%)',
+            }}
+            className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border border-white/35 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_12px_26px_rgba(0,0,0,0.55)] hover:brightness-110 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
+          >
+            <Plus className="h-7 w-7 text-white" strokeWidth={2.25} />
+          </button>
+
+          {/* Right: Share Trip */}
+          <div
+            className={`rounded-full p-[1px] bg-gradient-to-b from-white/30 to-white/5 ${
+              canShare ? '' : 'opacity-45'
+            }`}
+          >
+            <button
+              type="button"
+              disabled={!canShare}
+              onClick={onShareTrip}
+              title={
+                !isActiveTripAdmin
+                  ? 'Only the trip admin can share invitation links'
+                  : 'Share invitation link'
+              }
+              className="min-h-[42px] min-w-[98px] sm:min-w-[116px] rounded-full bg-[#1C1C1C]/90 px-4 py-2 text-xs font-semibold text-white/90 backdrop-blur-md hover:bg-[#2A2A2A] active:scale-[0.97] disabled:cursor-not-allowed transition-all cursor-pointer"
+            >
+              Share Trip
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Recent Expenses on Clean White Background */}
+      <section className="space-y-3.5">
         <div className="flex items-center justify-between px-1">
-          <h2 className="font-display text-base font-bold tracking-tight">
+          <h2 className="font-display text-base font-bold tracking-tight text-[var(--foreground)]">
             Recent Expenses
           </h2>
           {tripExpenses.length > 0 && (
@@ -233,7 +353,7 @@ export function DashboardPage({
 
         {recentTransactions.length === 0 ? (
           <div className="rounded-3xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-8 text-center text-sm text-[var(--muted-foreground)]">
-            No expenses added yet.
+            No expenses added yet. Tap + to record the first expense.
           </div>
         ) : (
           <div className="space-y-2.5">
@@ -249,10 +369,10 @@ export function DashboardPage({
                     if (canEditRow && exp) onEditExpense(exp);
                   }}
                   disabled={!canEditRow}
-                  className="w-full min-h-[64px] flex items-center justify-between gap-3 rounded-2xl bg-[#F3F3F3] hover:bg-[#EAEAEA] disabled:hover:bg-[#F3F3F3] dark:bg-[#1A1A1A] dark:hover:bg-[#242424] px-4 py-3 text-left transition-smooth cursor-pointer disabled:cursor-default"
+                  className="w-full min-h-[66px] flex items-center justify-between gap-3 rounded-2xl bg-[#F3F3F3] hover:bg-[#EAEAEA] disabled:hover:bg-[#F3F3F3] dark:bg-[#1A1A1A] dark:hover:bg-[#242424] px-4 py-3.5 text-left transition-smooth cursor-pointer disabled:cursor-default"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5E5E5] bg-white text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white text-[#111111] shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-[#292929] dark:text-white">
                       <CategoryIcon categoryName={tx.categoryName} className="h-4 w-4" />
                     </div>
                     <div className="min-w-0">
@@ -261,19 +381,17 @@ export function DashboardPage({
                           {tx.title}
                         </p>
                         {tx.hasReceipt && (
-                          <Paperclip className="h-3 w-3 shrink-0 text-[var(--muted-foreground)]" />
+                          <Paperclip className="h-3 w-3 shrink-0 text-[#888888]" />
                         )}
                       </div>
-                      <p className="text-xs text-[var(--muted-foreground)] truncate">
-                        {tx.payerText}
-                      </p>
+                      <p className="text-xs text-[#888888] truncate">{tx.payerText}</p>
                     </div>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-sm font-bold tabular-nums text-[var(--foreground)]">
                       {formatCurrency(tx.amountMinor, c)}
                     </p>
-                    <p className="text-[11px] text-[var(--muted-foreground)]">
+                    <p className="text-[11px] text-[#888888]">
                       {formatShortDate(tx.date.slice(0, 10))}
                     </p>
                   </div>

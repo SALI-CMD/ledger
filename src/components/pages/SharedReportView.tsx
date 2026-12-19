@@ -145,8 +145,8 @@ export function SharedReportView({ token, onExitShareView }: SharedReportViewPro
         </div>
 
         <div
-          className="rounded-[28px] p-6 text-white shadow-lg border border-white/10"
-          style={{ background: 'linear-gradient(145deg, #292929 0%, #111111 100%)' }}
+          className="rounded-[32px] p-6 text-white shadow-lg border border-white/10"
+          style={{ background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)' }}
         >
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
