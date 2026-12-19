@@ -4,25 +4,25 @@
 
 @layer base {
   :root {
-    --background: #F6F7F6;
-    --foreground: #111815;
+    --background: #F7F8F7;
+    --foreground: #17211C;
     --card: #FFFFFF;
-    --card-foreground: #111815;
+    --card-foreground: #17211C;
     --popover: #FFFFFF;
-    --popover-foreground: #111815;
-    --primary: #134E3D;
+    --popover-foreground: #17211C;
+    --primary: #124D3E;
     --primary-foreground: #FFFFFF;
-    --secondary: #DCEFE5;
-    --secondary-foreground: #134E3D;
+    --secondary: #E3F1EB;
+    --secondary-foreground: #124D3E;
     --muted: #EEF1EF;
-    --muted-foreground: #4A5751;
-    --accent: #DCEFE5;
-    --accent-foreground: #134E3D;
+    --muted-foreground: #4E5B55;
+    --accent: #E3F1EB;
+    --accent-foreground: #124D3E;
     --destructive: #DC2626;
     --destructive-foreground: #FFFFFF;
-    --border: #DCE3DF;
+    --border: #E2E7E4;
     --input: #DCE3DF;
-    --ring: #134E3D;
+    --ring: #124D3E;
     --radius: 0.875rem;
   }
 

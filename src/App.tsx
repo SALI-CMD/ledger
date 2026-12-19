@@ -176,6 +176,7 @@ function MainApp() {
         onOpenQuickActions={() => setQuickActionsOpen(true)}
         onOpenAddExpense={openAddExpense}
         onOpenTripSwitcher={() => setTripSwitcherOpen(true)}
+        onOpenActivityHistory={() => setActivityModalOpen(true)}
       >
         {activeTab === 'home' && (
           <DashboardPage
@@ -189,7 +190,7 @@ function MainApp() {
             onShareTrip={() => {
               if (activeTrip) setShareTripTarget(activeTrip);
             }}
-            onOpenActivityHistory={() => setActivityModalOpen(true)}
+            onOpenTripSwitcher={() => setTripSwitcherOpen(true)}
             onOpenExpenses={() => setActiveTab('expenses')}
           />
         )}

@@ -1,25 +1,20 @@
 import {
-  AlertTriangle,
   Calendar,
-  CheckCircle2,
-  Circle,
-  History,
+  ChevronDown,
   Link2,
   Paperclip,
   Plus,
-  Receipt,
   Share2,
   UserPlus,
   Users,
   Wallet,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { CategoryIcon } from '@/components/ui/category-icon';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { formatCurrency } from '@/lib/currency';
-import { formatShortDate, getTripProgress } from '@/lib/utils';
+import { formatShortDate } from '@/lib/utils';
 import type { Expense } from '@/types';
 
 interface DashboardPageProps {
@@ -31,8 +26,15 @@ interface DashboardPageProps {
   onCreateTrip: () => void;
   onJoinTrip: () => void;
   onShareTrip: () => void;
-  onOpenActivityHistory: () => void;
+  onOpenTripSwitcher: () => void;
   onOpenExpenses: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'M';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 }
 
 export function DashboardPage({
@@ -44,13 +46,12 @@ export function DashboardPage({
   onCreateTrip,
   onJoinTrip,
   onShareTrip,
-  onOpenActivityHistory,
+  onOpenTripSwitcher,
   onOpenExpenses,
 }: DashboardPageProps) {
   const {
     user,
     activeTrip,
-    activeTripRole,
     isActiveTripAdmin,
     canEditExpense,
     activeSummary,
@@ -60,68 +61,29 @@ export function DashboardPage({
 
   if (!activeTrip || !activeSummary) {
     return (
-      <div className="mx-auto max-w-xl mt-4 space-y-4">
+      <div className="mx-auto max-w-lg mt-6 space-y-4">
         <Card>
           <CardContent className="p-6 sm:p-8 text-center space-y-4">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[#DCEFE5] text-[#134E3D]">
-              <Wallet className="h-7 w-7" />
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#E3F1EB] text-[#124D3E]">
+              <Wallet className="h-6 w-6" />
             </div>
             <div className="space-y-1.5">
-              <h1 className="font-display text-2xl font-extrabold">Create your first trip</h1>
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold">
+                Create your first trip
+              </h1>
               <p className="text-sm text-[var(--muted-foreground)]">
-                Set up a trip in seconds to track member contributions, expenses, and final settlements.
+                Track shared trip expenses, member contributions, and instant settlements.
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2.5 pt-1">
-              <Button size="lg" onClick={onCreateTrip}>
+              <Button size="default" onClick={onCreateTrip}>
                 <Plus className="h-4 w-4" />
-                Create your first trip
+                Create Trip
               </Button>
-              <Button size="lg" variant="outline" onClick={onJoinTrip}>
-                <Link2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
+              <Button size="default" variant="outline" onClick={onJoinTrip}>
+                <Link2 className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
                 Join Shared Trip
               </Button>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle>Get started in 3 steps</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2.5 text-sm">
-            <div className="flex items-center gap-3 rounded-xl bg-[var(--muted)]/60 p-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                1
-              </span>
-              <div>
-                <p className="font-semibold">Add members</p>
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Add people joining the trip and their expected contribution.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 rounded-xl bg-[var(--muted)]/60 p-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                2
-              </span>
-              <div>
-                <p className="font-semibold">Record contributions</p>
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Log money collected from members as full or partial payments.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-3 rounded-xl bg-[var(--muted)]/60 p-3">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#134E3D] text-xs font-bold text-white">
-                3
-              </span>
-              <div>
-                <p className="font-semibold">Add your first expense</p>
-                <p className="text-xs text-[var(--muted-foreground)]">
-                  Record trip spend and settle up transparently at the end.
-                </p>
-              </div>
             </div>
           </CardContent>
         </Card>
@@ -130,23 +92,24 @@ export function DashboardPage({
   }
 
   const c = activeTrip.currency;
-  const progress = getTripProgress(activeTrip.startDate, activeTrip.endDate);
+  const isReadOnly = activeTrip.readOnly;
   const memberNameMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
+  const memberMap = new Map(tripMembers.map((m) => [m.id, m]));
   const expenseMap = new Map(tripExpenses.map((e) => [e.id, e]));
   const organizerFirstName = user?.fullName?.split(' ')[0] || 'Organizer';
 
-  // Show budget bar only if a distinct spending cap is configured (different from expected contributions)
-  const hasSeparateBudget =
-    activeTrip.estimatedBudgetMinor > 0 &&
-    activeTrip.estimatedBudgetMinor !== activeSummary.totalExpectedFundMinor;
+  // Resolve logged-in user's own member profile and financial summary for this trip
+  const currentUserEmail = user?.email?.trim().toLowerCase();
+  const currentUserName = user?.fullName?.trim().toLowerCase();
+  const matchedMember =
+    tripMembers.find((m) => user?.id && m.userId === user.id) ??
+    tripMembers.find((m) => currentUserEmail && m.email?.trim().toLowerCase() === currentUserEmail) ??
+    tripMembers.find((m) => currentUserName && m.fullName.trim().toLowerCase() === currentUserName);
 
-  // Onboarding checklist when active trip setup is incomplete (Admin only)
-  const needsOnboarding =
-    isActiveTripAdmin &&
-    !activeTrip.readOnly &&
-    (tripMembers.length === 0 || activeSummary.totalCollectedFundMinor === 0 || tripExpenses.length === 0);
+  const mySummary = matchedMember
+    ? activeSummary.memberSummaries.find((s) => s.memberId === matchedMember.id)
+    : undefined;
 
-  // Scannable recent expenses feed
   const recentTransactions = tripExpenses
     .map((e) => {
       const payerName = e.paidByMemberId
@@ -167,390 +130,178 @@ export function DashboardPage({
       };
     })
     .sort((a, b) => b.date.localeCompare(a.date))
-    .slice(0, 6);
+    .slice(0, 7);
 
-  const chartData = activeSummary.categoryBreakdown.filter((cat) => cat.actualMinor > 0);
-  const clampedUtilization = Math.min(100, Math.max(0, activeSummary.budgetUtilizationPercent));
   const balanceNegative = activeSummary.availablePooledBalanceMinor < 0;
-  const isReadOnly = activeTrip.readOnly;
 
   return (
-    <div className="space-y-5">
-      {/* Trip Hero Card */}
-      <Card className="overflow-hidden border-[#134E3D]/15 bg-[#134E3D] text-white dark:bg-[#132922]">
-        <CardContent className="p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-3 sm:gap-4">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge className="bg-white/15 text-white hover:bg-white/20">
-                  {activeTripRole === 'admin' ? 'Admin' : 'Member'}
-                </Badge>
-                <span className="inline-flex items-center gap-1 text-xs text-[#DCEFE5]">
-                  <Users className="h-3.5 w-3.5" />
-                  {activeSummary.totalMembers}{' '}
-                  {activeSummary.totalMembers === 1 ? 'Member' : 'Members'}
-                </span>
-              </div>
+    <div className="space-y-4">
+      {/* Compact Trip Header & Actions */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onOpenTripSwitcher}
+              title="Switch trip"
+              className="group inline-flex items-center gap-1.5 min-w-0 rounded-xl py-0.5 pr-1.5 text-left hover:bg-[var(--muted)]/70 transition-smooth cursor-pointer"
+            >
               <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight truncate">
                 {activeTrip.name}
               </h1>
-              <p className="inline-flex items-center gap-1.5 text-xs text-[#DCEFE5]">
-                <Calendar className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
-                </span>
-              </p>
-            </div>
+              <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] group-hover:text-[var(--foreground)]">
+                <ChevronDown className="h-3.5 w-3.5" />
+              </span>
+            </button>
+            {isReadOnly && (
+              <span className="shrink-0 rounded-full bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--muted-foreground)]">
+                Closed
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--muted-foreground)]">
+            <span className="inline-flex items-center gap-1.5">
+              <Calendar className="h-3.5 w-3.5 shrink-0" />
+              {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
+            </span>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <Users className="h-3.5 w-3.5 shrink-0" />
+              {activeSummary.totalMembers}{' '}
+              {activeSummary.totalMembers === 1 ? 'member' : 'members'}
+            </span>
+          </div>
+        </div>
 
-            <div className="shrink-0 rounded-xl bg-white/10 px-3.5 py-2.5 text-right sm:px-4">
-              <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[#DCEFE5]">
-                Total Expenses
+        <div className="flex items-center gap-2 shrink-0">
+          {isActiveTripAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-[40px] px-3.5"
+              onClick={onShareTrip}
+            >
+              <Share2 className="h-4 w-4 text-[#124D3E] dark:text-[#6EE7B7]" />
+              Share Trip
+            </Button>
+          )}
+          {!isReadOnly && (
+            <Button
+              variant="default"
+              size="sm"
+              className="min-h-[40px] px-4"
+              onClick={onAddExpense}
+            >
+              <Plus className="h-4 w-4" />
+              Add Expense
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Dark Green Financial Summary Card + Light Green User Share Strip */}
+      <div className="overflow-hidden rounded-2xl border border-[#124D3E]/15 shadow-[0_1px_3px_rgba(16,24,20,0.05)]">
+        <div className="bg-[#124D3E] dark:bg-[#132922] px-4 py-4 sm:px-6 sm:py-5 text-white">
+          <div className="grid grid-cols-3 gap-3 sm:gap-6">
+            <div className="min-w-0">
+              <p className="text-[11px] font-medium text-white/75 truncate">
+                Total Spent
               </p>
-              <p className="font-display text-xl sm:text-2xl font-extrabold tabular-nums text-white mt-0.5">
+              <p className="font-display text-lg sm:text-2xl font-extrabold tabular-nums mt-0.5 truncate">
                 {formatCurrency(activeSummary.totalExpensesMinor, c)}
               </p>
             </div>
+            <div className="min-w-0 border-l border-white/15 pl-3 sm:pl-6">
+              <p className="text-[11px] font-medium text-white/75 truncate">
+                Money Collected
+              </p>
+              <p className="font-display text-lg sm:text-2xl font-extrabold tabular-nums mt-0.5 truncate">
+                {formatCurrency(activeSummary.totalCollectedFundMinor, c)}
+              </p>
+            </div>
+            <div className="min-w-0 border-l border-white/15 pl-3 sm:pl-6">
+              <p className="text-[11px] font-medium text-white/75 truncate">
+                Money Left
+              </p>
+              <p
+                className={`font-display text-lg sm:text-2xl font-extrabold tabular-nums mt-0.5 truncate ${
+                  balanceNegative ? 'text-red-300' : 'text-white'
+                }`}
+              >
+                {formatCurrency(activeSummary.availablePooledBalanceMinor, c)}
+              </p>
+            </div>
           </div>
+        </div>
 
-          {/* Budget Utilization Bar — shown only when a separate budget is set */}
-          {hasSeparateBudget && (
-            <div className="mt-5 space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-[#DCEFE5]">
-                <span>
-                  Spending Cap ({formatCurrency(activeSummary.totalExpensesMinor, c)} of{' '}
-                  {formatCurrency(activeTrip.estimatedBudgetMinor, c)} budget)
+        <div className="bg-[#E3F1EB] dark:bg-[#193229] px-4 py-2.5 sm:px-6 flex flex-wrap items-center justify-between gap-2 text-xs text-[#124D3E] dark:text-[#BCE3D1]">
+          {mySummary ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="font-medium">Your Expense Share:</span>
+              <span className="font-display text-sm font-extrabold tabular-nums">
+                {formatCurrency(mySummary.allocatedExpenseShareMinor, c)}
+              </span>
+              {mySummary.refundAmountMinor > 0 && (
+                <span className="rounded-full bg-white/75 dark:bg-black/20 px-2 py-0.5 text-[11px] font-semibold">
+                  Refund {formatCurrency(mySummary.refundAmountMinor, c)}
                 </span>
-                <span className="font-bold tabular-nums">
-                  {activeSummary.budgetUtilizationPercent}%
+              )}
+              {mySummary.additionalPayableMinor > 0 && (
+                <span className="rounded-full bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 px-2 py-0.5 text-[11px] font-semibold">
+                  Due {formatCurrency(mySummary.additionalPayableMinor, c)}
                 </span>
-              </div>
-              <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className={`h-full rounded-full transition-smooth ${
-                    activeSummary.isOverBudget ? 'bg-red-400' : 'bg-[#DCEFE5]'
-                  }`}
-                  style={{ width: `${clampedUtilization}%` }}
-                />
-              </div>
-              {activeSummary.isOverBudget && (
-                <p className="flex items-center gap-1.5 text-xs font-semibold text-red-200 pt-0.5">
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Spending cap exceeded by{' '}
-                  {formatCurrency(
-                    activeSummary.totalExpensesMinor - activeTrip.estimatedBudgetMinor,
-                    c
-                  )}
-                </p>
+              )}
+              {mySummary.settlementStatus === 'Settled' && (
+                <span className="rounded-full bg-white/75 dark:bg-black/20 px-2 py-0.5 text-[11px] font-semibold">
+                  Settled
+                </span>
               )}
             </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* First-Time 3-Step Trip Setup Checklist */}
-      {needsOnboarding && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle>Finish setting up {activeTrip.name}</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            <button
-              type="button"
-              onClick={onAddMember}
-              className="w-full min-h-[44px] flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] px-3.5 py-2.5 text-left hover:bg-[var(--muted)] transition-smooth cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 text-sm font-semibold">
-                {tripMembers.length > 0 ? (
-                  <CheckCircle2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-                ) : (
-                  <Circle className="h-4 w-4 text-[var(--muted-foreground)]" />
-                )}
-                <span>1. Add members ({tripMembers.length})</span>
-              </div>
-              <span className="text-xs font-semibold text-[#134E3D] dark:text-[#6EE7B7]">
-                {tripMembers.length > 0 ? 'Add more' : 'Start'}
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="font-medium">Your Expense Share (Equal / Member):</span>
+              <span className="font-display text-sm font-extrabold tabular-nums">
+                {formatCurrency(activeSummary.averageExpensePerPersonMinor, c)}
               </span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenContributions}
-              disabled={tripMembers.length === 0}
-              className="w-full min-h-[44px] flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] px-3.5 py-2.5 text-left hover:bg-[var(--muted)] disabled:opacity-50 transition-smooth cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 text-sm font-semibold">
-                {activeSummary.totalCollectedFundMinor > 0 ? (
-                  <CheckCircle2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-                ) : (
-                  <Circle className="h-4 w-4 text-[var(--muted-foreground)]" />
-                )}
-                <span>2. Set member contributions</span>
-              </div>
-              <span className="text-xs font-semibold text-[#134E3D] dark:text-[#6EE7B7]">
-                Edit
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={onAddExpense}
-              className="w-full min-h-[44px] flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] px-3.5 py-2.5 text-left hover:bg-[var(--muted)] transition-smooth cursor-pointer"
-            >
-              <div className="flex items-center gap-2.5 text-sm font-semibold">
-                {tripExpenses.length > 0 ? (
-                  <CheckCircle2 className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-                ) : (
-                  <Circle className="h-4 w-4 text-[var(--muted-foreground)]" />
-                )}
-                <span>3. Add your first expense ({tripExpenses.length})</span>
-              </div>
-              <span className="text-xs font-semibold text-[#134E3D] dark:text-[#6EE7B7]">
-                Add
-              </span>
-            </button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Action Hierarchy: Add Expense = primary; secondary actions respect role & readOnly */}
-      <div className="space-y-2.5">
-        {!isReadOnly && (
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-            <Button
-              variant="default"
-              size="lg"
-              className="w-full rounded-2xl shadow-sm"
-              onClick={onAddExpense}
-            >
-              <Receipt className="h-5 w-5" />
-              Add Expense
-            </Button>
-            {isActiveTripAdmin ? (
-              <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  className="w-full rounded-2xl"
-                  onClick={onShareTrip}
-                >
-                  <Share2 className="h-4 w-4" />
-                  Share Trip
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full rounded-2xl"
-                  onClick={onAddMember}
-                >
-                  <UserPlus className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-                  Manage Members
-                </Button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2.5 sm:col-span-2">
-                <Button
-                  variant="secondary"
-                  size="lg"
-                  className="w-full rounded-2xl"
-                  onClick={onOpenContributions}
-                >
-                  <Users className="h-4 w-4" />
-                  Members
-                </Button>
-                <Button
-                  variant="outline"
-                  size="lg"
-                  className="w-full rounded-2xl"
-                  onClick={onOpenActivityHistory}
-                >
-                  <History className="h-4 w-4 text-[#134E3D] dark:text-[#6EE7B7]" />
-                  Activity History
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {(isActiveTripAdmin || isReadOnly) && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-xl"
-              onClick={onOpenContributions}
-            >
-              <Wallet className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
-              {isActiveTripAdmin ? 'Contributions & Members' : 'Members'}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              className="rounded-xl"
-              onClick={onOpenActivityHistory}
-            >
-              <History className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
-              Activity History
-            </Button>
-            {isActiveTripAdmin && isReadOnly && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="rounded-xl"
-                onClick={onShareTrip}
-              >
-                <Share2 className="h-3.5 w-3.5 text-[#134E3D] dark:text-[#6EE7B7]" />
-                Share Trip
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Consolidated Non-Redundant KPI Tiles */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        {/* Total Fund Tile */}
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-[var(--muted-foreground)]">
-              Total fund
-            </p>
-            <p className="font-display text-xl font-extrabold tabular-nums text-[#134E3D] dark:text-[#6EE7B7] mt-1">
-              {formatCurrency(activeSummary.totalCollectedFundMinor, c)}
-            </p>
-            <p className="text-xs font-medium text-[var(--muted-foreground)] mt-1">
-              {activeSummary.totalMembers}{' '}
-              {activeSummary.totalMembers === 1 ? 'member' : 'members'}
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* Available Balance Tile (= total fund - total expenses) */}
-        <Card>
-          <CardContent className="p-4">
-            <p className="text-xs font-semibold text-[var(--muted-foreground)]">
-              Available balance
-            </p>
-            <p
-              className={`font-display text-xl font-extrabold tabular-nums mt-1 ${
-                balanceNegative ? 'text-red-600 dark:text-red-400' : ''
-              }`}
-            >
-              {formatCurrency(activeSummary.availablePooledBalanceMinor, c)}
-            </p>
-            <p className="text-xs font-medium text-[var(--muted-foreground)] mt-1">
-              {progress.tileLabel}
-            </p>
-          </CardContent>
-        </Card>
-
-        {/* Total Expenses Tile */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[var(--muted-foreground)]">
-                Total Expenses
-              </p>
-              <button
-                type="button"
-                onClick={onViewReport}
-                className="text-xs font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
-              >
-                Settlements →
-              </button>
             </div>
-            <p className="font-display text-xl font-extrabold tabular-nums mt-1">
-              {formatCurrency(activeSummary.totalExpensesMinor, c)}
-            </p>
-            {activeSummary.pendingReimbursementsMinor > 0 ? (
-              <p className="text-xs font-semibold text-red-600 dark:text-red-400 mt-1">
-                {formatCurrency(activeSummary.pendingReimbursementsMinor, c)} personal reimbursement due
-              </p>
-            ) : (
-              <p className="text-xs font-medium text-[var(--muted-foreground)] mt-1">
-                {tripExpenses.length} {tripExpenses.length === 1 ? 'expense' : 'expenses'} · Avg{' '}
-                {formatCurrency(activeSummary.averageExpensePerPersonMinor, c)}/member
-              </p>
-            )}
-          </CardContent>
-        </Card>
+          )}
+
+          <button
+            type="button"
+            onClick={onViewReport}
+            className="font-semibold hover:underline cursor-pointer"
+          >
+            Settlement →
+          </button>
+        </div>
       </div>
 
-      {/* Category Chart & Scannable Recent Transactions */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Category Expense Sorted Bars */}
-        <Card>
+      {/* Two-Column Content: Recent Expenses (70%) + Trip Members (30%) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-10 items-start">
+        {/* Recent Expenses (70% on desktop) */}
+        <Card className="lg:col-span-7">
           <CardHeader className="pb-2 flex-row items-center justify-between">
-            <CardTitle>Spending by Category</CardTitle>
-            <span className="text-xs font-bold tabular-nums text-[var(--muted-foreground)]">
-              Total {formatCurrency(activeSummary.totalExpensesMinor, c)}
-            </span>
-          </CardHeader>
-          <CardContent>
-            {chartData.length === 0 ? (
-              <div className="py-10 text-center text-sm text-[var(--muted-foreground)]">
-                No expenses recorded yet.
-              </div>
-            ) : (
-              <div className="space-y-3.5 pt-1">
-                {chartData.map((cat) => {
-                  const pct =
-                    activeSummary.totalExpensesMinor > 0
-                      ? Math.round((cat.actualMinor / activeSummary.totalExpensesMinor) * 100)
-                      : 0;
-                  const maxMinor = chartData[0]?.actualMinor || 1;
-                  const barWidth = Math.max(4, Math.round((cat.actualMinor / maxMinor) * 100));
-                  return (
-                    <div key={cat.categoryId} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-white"
-                            style={{ backgroundColor: cat.color }}
-                          >
-                            <CategoryIcon categoryName={cat.categoryName} className="h-3.5 w-3.5" />
-                          </span>
-                          <span className="truncate font-semibold">{cat.categoryName}</span>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                          <span className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-                            {pct}%
-                          </span>
-                          <span className="font-bold">
-                            {formatCurrency(cat.actualMinor, c)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="h-2.5 w-full overflow-hidden rounded-full bg-[var(--muted)]">
-                        <div
-                          className="h-full rounded-full transition-smooth"
-                          style={{
-                            width: `${barWidth}%`,
-                            backgroundColor: cat.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Scannable Recent Transactions (Tappable to Edit) */}
-        <Card>
-          <CardHeader className="pb-2 flex-row items-center justify-between">
-            <CardTitle>Recent Transactions</CardTitle>
+            <CardTitle>Recent Expenses</CardTitle>
             <button
               type="button"
               onClick={onOpenExpenses}
-              className="min-h-[36px] px-2 text-xs font-semibold text-[#134E3D] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+              className="text-xs font-semibold text-[#124D3E] hover:underline dark:text-[#6EE7B7] cursor-pointer"
             >
-              View All
+              View all →
             </button>
           </CardHeader>
           <CardContent>
             {recentTransactions.length === 0 ? (
-              <div className="py-10 text-center text-sm text-[var(--muted-foreground)]">
-                Expenses will appear here once recorded.
+              <div className="py-8 text-center space-y-2">
+                <p className="text-sm text-[var(--muted-foreground)]">
+                  No expenses recorded yet.
+                </p>
+                {!isReadOnly && (
+                  <Button size="sm" variant="secondary" onClick={onAddExpense}>
+                    <Plus className="h-3.5 w-3.5" />
+                    Add first expense
+                  </Button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border)]">
@@ -561,23 +312,21 @@ export function DashboardPage({
                     )?.color ?? '#64748B';
                   const exp = expenseMap.get(tx.id);
                   const canEditRow = Boolean(exp && canEditExpense(exp));
-                  const handleRowClick = () => {
-                    if (!canEditRow || !exp) return;
-                    onEditExpense(exp);
-                  };
 
                   return (
                     <button
                       key={tx.id}
                       type="button"
-                      onClick={handleRowClick}
+                      onClick={() => {
+                        if (canEditRow && exp) onEditExpense(exp);
+                      }}
                       disabled={!canEditRow}
                       title={canEditRow ? 'Tap to edit' : undefined}
-                      className="w-full min-h-[56px] flex items-center justify-between gap-3 py-2.5 px-1.5 -mx-1.5 rounded-xl text-left hover:bg-[var(--muted)]/60 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
+                      className="w-full min-h-[54px] flex items-center justify-between gap-3 py-2.5 px-2 -mx-2 rounded-xl text-left hover:bg-[var(--muted)]/60 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white"
                           style={{ backgroundColor: catColor }}
                         >
                           <CategoryIcon categoryName={tx.categoryName} className="h-4 w-4" />
@@ -591,7 +340,6 @@ export function DashboardPage({
                                 className="inline-flex items-center gap-0.5 rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--foreground)] shrink-0"
                               >
                                 <Paperclip className="h-2.5 w-2.5" />
-                                Receipt
                               </span>
                             )}
                           </div>
@@ -603,11 +351,104 @@ export function DashboardPage({
                       </div>
                       <div className="text-right shrink-0">
                         <p className="text-sm font-bold tabular-nums text-[var(--foreground)]">
-                          -{formatCurrency(tx.amountMinor, c)}
+                          {formatCurrency(tx.amountMinor, c)}
                         </p>
                         <p className="text-[11px] text-[var(--muted-foreground)]">
                           {formatShortDate(tx.date.slice(0, 10))}
                         </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Trip Members (30% on desktop) */}
+        <Card className="lg:col-span-3">
+          <CardHeader className="pb-2 flex-row items-center justify-between gap-2">
+            <CardTitle>Trip Members ({tripMembers.length})</CardTitle>
+            {isActiveTripAdmin && !isReadOnly ? (
+              <button
+                type="button"
+                onClick={onAddMember}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#124D3E] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                Add
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenContributions}
+                className="text-xs font-semibold text-[#124D3E] hover:underline dark:text-[#6EE7B7] cursor-pointer"
+              >
+                View →
+              </button>
+            )}
+          </CardHeader>
+          <CardContent>
+            {activeSummary.memberSummaries.length === 0 ? (
+              <div className="py-6 text-center space-y-2.5">
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  Add trip members to track contributions and equal splits.
+                </p>
+                {isActiveTripAdmin && !isReadOnly && (
+                  <Button size="sm" variant="secondary" onClick={onAddMember}>
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Add Member
+                  </Button>
+                )}
+              </div>
+            ) : (
+              <div className="divide-y divide-[var(--border)]">
+                {activeSummary.memberSummaries.map((ms) => {
+                  const memberRecord = memberMap.get(ms.memberId);
+                  const isMemberAdmin =
+                    memberRecord?.role === 'admin' ||
+                    (memberRecord?.userId && memberRecord.userId === activeTrip.organizerId);
+
+                  return (
+                    <button
+                      key={ms.memberId}
+                      type="button"
+                      onClick={onOpenContributions}
+                      className="w-full flex items-center justify-between gap-2.5 py-2.5 px-1.5 -mx-1.5 rounded-xl text-left hover:bg-[var(--muted)]/60 transition-smooth cursor-pointer"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#E3F1EB] text-[11px] font-bold text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                          {getInitials(ms.fullName)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <p className="text-sm font-semibold truncate">{ms.fullName}</p>
+                            {isMemberAdmin && (
+                              <span className="text-[10px] font-bold text-[#124D3E] dark:text-[#6EE7B7]">
+                                Admin
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-[var(--muted-foreground)] tabular-nums truncate">
+                            Fund {formatCurrency(ms.totalContributedMinor, c)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        {ms.refundAmountMinor > 0 ? (
+                          <span className="text-xs font-bold tabular-nums text-[#124D3E] dark:text-[#6EE7B7]">
+                            +{formatCurrency(ms.refundAmountMinor, c)}
+                          </span>
+                        ) : ms.additionalPayableMinor > 0 ? (
+                          <span className="text-xs font-bold tabular-nums text-red-600 dark:text-red-400">
+                            -{formatCurrency(ms.additionalPayableMinor, c)}
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-[var(--muted-foreground)]">
+                            Settled
+                          </span>
+                        )}
                       </div>
                     </button>
                   );
