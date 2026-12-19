@@ -69,6 +69,7 @@ try {
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') checkUpdate();
         });
+        checkUpdate();
       },
       onRegisterError() {
         // Ignore registration errors in iOS in-app browsers or Lockdown Mode
