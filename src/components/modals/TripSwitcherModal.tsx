@@ -46,7 +46,7 @@ export function TripSwitcherModal({
           <div className="flex flex-wrap items-center gap-1.5">
             <p className="font-display text-sm font-bold truncate">{t.name}</p>
             <Badge variant={role === 'admin' ? 'emerald' : 'neutral'}>
-              {role === 'admin' ? 'Admin' : 'Member'}
+              {role === 'admin' ? 'Trip Lead' : 'Member'}
             </Badge>
           </div>
           <p className="mt-1 flex items-center gap-1 text-xs text-[var(--muted-foreground)] truncate">

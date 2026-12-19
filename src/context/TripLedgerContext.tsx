@@ -52,6 +52,8 @@ import type {
   Expense,
   InvitationPreview,
   Member,
+  PendingTripInvite,
+  RegisteredUserMatch,
   SettlementRecord,
   SharedReport,
   Trip,
@@ -136,6 +138,18 @@ interface TripLedgerContextValue {
   // Invitations & Multi-user joining
   pendingInviteToken: string | null;
   pendingInvitePreview: InvitationPreview | null;
+  pendingTripInvites: PendingTripInvite[];
+  refreshPendingTripInvites: () => Promise<void>;
+  searchRegisteredUsers: (query: string, tripId?: string) => Promise<RegisteredUserMatch[]>;
+  inviteUserToTrip: (tripId: string, targetUserId: string) => Promise<{ ok: boolean; error?: string }>;
+  respondToTripInvite: (
+    requestId: string,
+    accept: boolean
+  ) => Promise<{ ok: boolean; status?: string; tripId?: string; error?: string }>;
+  transferTripOwnership: (
+    tripId: string,
+    newLeadMemberId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   dismissPendingInvite: () => void;
   previewTripInvitation: (tokenOrCode: string) => Promise<InvitationPreview>;
   acceptTripInvitation: (
@@ -440,6 +454,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     readInitialInviteParam()
   );
   const [pendingInvitePreview, setPendingInvitePreview] = useState<InvitationPreview | null>(null);
+  const [pendingTripInvites, setPendingTripInvites] = useState<PendingTripInvite[]>([]);
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [failedSyncCount, setFailedSyncCount] = useState(0);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
@@ -468,6 +483,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const cloudHydrateInFlightRef = useRef<string | null>(null);
   const retryAttemptRef = useRef(0);
   const realtimeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshInvitesRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     dataRef.current = data;
@@ -683,6 +699,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                   role: m.role ?? 'member',
                   email: m.email ?? null,
                   full_name: m.fullName,
+                  username: m.username ?? null,
+                  avatar_url: m.avatarUrl ?? null,
                   phone: m.phone ?? null,
                   expected_contribution_minor: m.expectedContributionMinor,
                   fund_minor: m.fundMinor ?? 0,
@@ -691,8 +709,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 };
                 const { error: upsertErr } = await supabase.from('members').upsert(baseRow);
                 if (upsertErr) {
-                  if (/pay_mode|user_id|role|email/i.test(upsertErr.message ?? '')) {
-                    const { pay_mode: _ignored, user_id: _u, role: _r, email: _e, ...legacyRow } = baseRow;
+                  if (/pay_mode|user_id|role|email|username|avatar_url/i.test(upsertErr.message ?? '')) {
+                    const { pay_mode: _ignored, user_id: _u, role: _r, email: _e, username: _un, avatar_url: _av, ...legacyRow } = baseRow;
                     const { error: fallbackErr } = await supabase
                       .from('members')
                       .upsert(legacyRow);
@@ -1279,6 +1297,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     setIsCloudSynced(false);
     setUser(null);
     setData(createEmptyUserData());
+    setPendingTripInvites([]);
     setPendingSyncCount(0);
     setFailedSyncCount(0);
     setLastSyncError(null);
@@ -1431,6 +1450,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       lastRemoteRefreshRef.current = now;
       await flushSyncQueueForUser(user.id, { notify: false, profile: user });
       await pullAndMergeCloudData(user.id, { profile: user });
+      void refreshInvitesRef.current?.();
     };
 
     const refreshOnResume = () => {
@@ -1458,6 +1478,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       'settlements',
       'shared_reports',
       'trip_invitations',
+      'trip_member_requests',
       'activity_logs',
     ] as const;
 
@@ -2136,6 +2157,20 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         createdAt: now,
         updatedAt: now,
       };
+      const leadMember: Member = {
+        id: generateId('mem'),
+        tripId,
+        userId: user.id,
+        role: 'admin',
+        email: user.email || undefined,
+        fullName: user.fullName || 'Trip Lead',
+        username: user.username,
+        avatarUrl: user.avatarUrl,
+        expectedContributionMinor: 0,
+        fundMinor: 0,
+        payMode: 'cash',
+        createdAt: now,
+      };
       const defaultCats: Category[] = DEFAULT_CATEGORIES.map((dc) => ({
         id: generateId('cat'),
         tripId,
@@ -2150,6 +2185,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         ...prev,
         trips: [newTrip, ...prev.trips],
         categories: [...prev.categories, ...defaultCats],
+        members: [...prev.members, leadMember],
         activityLogs: [log, ...prev.activityLogs],
         activeTripId: tripId,
       }));
@@ -2157,10 +2193,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       defaultCats.forEach((cat) => {
         void queueMutation('category', 'upsert', cat);
       });
+      void queueMutation('member', 'upsert', leadMember);
       pushToast({ title: 'Trip created', description: newTrip.name, variant: 'success' });
       return newTrip;
     },
-    [appendLog, pushToast, queueMutation, user?.id]
+    [appendLog, pushToast, queueMutation, user]
   );
 
   const updateTrip = useCallback(
@@ -2471,8 +2508,18 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const removedIndex = data.members.findIndex((m) => m.id === memberId);
       if (removedIndex === -1) return { ok: false, error: 'Member not found.' };
       const removedMember = data.members[removedIndex];
+      const ownerTrip = data.trips.find((t) => t.id === removedMember.tripId);
       if (getRoleForTrip(removedMember.tripId) !== 'admin') {
-        return { ok: false, error: 'Only trip admins can remove members.' };
+        return { ok: false, error: 'Only the Trip Lead can remove members.' };
+      }
+      if (
+        removedMember.role === 'admin' ||
+        (ownerTrip && removedMember.userId && ownerTrip.organizerId === removedMember.userId)
+      ) {
+        return {
+          ok: false,
+          error: 'Cannot remove the Trip Lead. Transfer ownership first.',
+        };
       }
 
       const tripExpensesList = data.expenses.filter((e) => e.tripId === removedMember.tripId);
@@ -3238,10 +3285,179 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [dismissPendingInvite, pullAndMergeCloudData, pushToast, sessionKind, user]
   );
 
+  const refreshPendingTripInvites = useCallback(async () => {
+    if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+      setPendingTripInvites([]);
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+    try {
+      const { data: rows, error } = await supabase.rpc('get_my_pending_trip_invites');
+      if (error || !Array.isArray(rows)) return;
+      const mapped: PendingTripInvite[] = rows.map((r: Record<string, unknown>) => ({
+        requestId: String(r.request_id),
+        tripId: String(r.trip_id),
+        tripName: String(r.trip_name),
+        startDate: String(r.start_date),
+        endDate: String(r.end_date),
+        invitedByName: String(r.invited_by_name ?? 'Trip Member'),
+        createdAt: String(r.created_at),
+      }));
+      setPendingTripInvites(mapped);
+    } catch {
+      // ignore offline or transient errors
+    }
+  }, [sessionKind, user]);
+
+  useEffect(() => {
+    refreshInvitesRef.current = refreshPendingTripInvites;
+    if (!user || sessionKind !== 'authenticated' || user.profileCompleted === false) return;
+    void refreshPendingTripInvites();
+  }, [refreshPendingTripInvites, sessionKind, user, isCloudSynced]);
+
+  const searchRegisteredUsers = useCallback(
+    async (query: string, tripId?: string): Promise<RegisteredUserMatch[]> => {
+      const trimmed = query.trim();
+      if (!trimmed || !isSupabaseConfigured || !supabase || sessionKind !== 'authenticated') {
+        return [];
+      }
+      const { data: rows, error } = await supabase.rpc('search_registered_users', {
+        p_query: trimmed,
+        p_trip_id: tripId ?? null,
+      });
+      if (error || !Array.isArray(rows)) return [];
+      return rows.map((r: Record<string, unknown>) => ({
+        userId: String(r.user_id),
+        fullName: String(r.full_name ?? ''),
+        username: r.username ? String(r.username) : undefined,
+        avatarUrl: r.avatar_url ? String(r.avatar_url) : undefined,
+        alreadyMember: Boolean(r.already_member),
+        pendingInvite: Boolean(r.pending_invite),
+      }));
+    },
+    [sessionKind]
+  );
+
+  const inviteUserToTrip = useCallback(
+    async (tripId: string, targetUserId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+        return { ok: false, error: 'Internet connection is required to invite users.' };
+      }
+      const { data: resData, error } = await supabase.rpc('invite_user_to_trip', {
+        p_trip_id: tripId,
+        p_target_user_id: targetUserId,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      const res = (resData ?? {}) as { ok?: boolean; error?: string; fullName?: string };
+      if (!res.ok) {
+        const msgMap: Record<string, string> = {
+          already_member: 'This user is already a member of this trip.',
+          not_a_trip_member: 'Only trip members can invite other users.',
+          trip_unavailable: 'This trip is closed or unavailable.',
+          user_not_found: 'User not found.',
+        };
+        return { ok: false, error: (res.error && msgMap[res.error]) || 'Could not send invitation.' };
+      }
+      pushToast({
+        title: 'Invitation sent',
+        description: res.fullName ? `${res.fullName} will be notified to join.` : undefined,
+        variant: 'success',
+      });
+      await pullAndMergeCloudData(user.id, { profile: user });
+      return { ok: true };
+    },
+    [pullAndMergeCloudData, pushToast, sessionKind, user]
+  );
+
+  const respondToTripInvite = useCallback(
+    async (
+      requestId: string,
+      accept: boolean
+    ): Promise<{ ok: boolean; status?: string; tripId?: string; error?: string }> => {
+      if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+        return { ok: false, error: 'Internet connection is required.' };
+      }
+      const { data: resData, error } = await supabase.rpc('respond_to_trip_invite', {
+        p_request_id: requestId,
+        p_accept: accept,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      const res = (resData ?? {}) as { ok?: boolean; status?: string; tripId?: string; error?: string };
+      if (!res.ok) {
+        return { ok: false, error: res.error ?? 'Could not respond to invitation.' };
+      }
+      setPendingTripInvites((prev) => prev.filter((item) => item.requestId !== requestId));
+      if (accept && res.tripId) {
+        const joinedTripId = res.tripId;
+        await pullAndMergeCloudData(user.id, { profile: user });
+        setData((prev) => ({ ...prev, activeTripId: joinedTripId }));
+        pushToast({ title: 'Joined trip', variant: 'success' });
+      } else {
+        pushToast({ title: 'Invitation declined' });
+      }
+      return { ok: true, status: res.status, tripId: res.tripId };
+    },
+    [pullAndMergeCloudData, pushToast, sessionKind, user]
+  );
+
+  const transferTripOwnership = useCallback(
+    async (tripId: string, newLeadMemberId: string): Promise<{ ok: boolean; error?: string }> => {
+      if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+        return { ok: false, error: 'Internet connection is required to transfer ownership.' };
+      }
+      if (getRoleForTrip(tripId) !== 'admin') {
+        return { ok: false, error: 'Only the Trip Lead can transfer ownership.' };
+      }
+      const { data: resData, error } = await supabase.rpc('transfer_trip_ownership', {
+        p_trip_id: tripId,
+        p_new_lead_member_id: newLeadMemberId,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      const res = (resData ?? {}) as {
+        ok?: boolean;
+        error?: string;
+        newOrganizerId?: string;
+        newLeadMemberId?: string;
+      };
+      if (!res.ok || !res.newOrganizerId) {
+        const msgMap: Record<string, string> = {
+          only_trip_lead_can_transfer: 'Only the current Trip Lead can transfer ownership.',
+          target_must_be_registered_member: 'Only a linked registered member can become Trip Lead.',
+        };
+        return { ok: false, error: (res.error && msgMap[res.error]) || 'Transfer failed.' };
+      }
+      setData((prev) => ({
+        ...prev,
+        trips: prev.trips.map((t) =>
+          t.id === tripId ? { ...t, organizerId: res.newOrganizerId! } : t
+        ),
+        members: prev.members.map((m) =>
+          m.tripId === tripId
+            ? { ...m, role: m.id === newLeadMemberId ? 'admin' : 'member' }
+            : m
+        ),
+      }));
+      pushToast({ title: 'Trip Lead transferred', variant: 'success' });
+      await pullAndMergeCloudData(user.id, { profile: user });
+      return { ok: true };
+    },
+    [getRoleForTrip, pullAndMergeCloudData, pushToast, sessionKind, user]
+  );
+
   const createOrGetTripInvitation = useCallback(
     (tripId: string): TripInvitation | null => {
-      if (!user || getRoleForTrip(tripId) !== 'admin') return null;
+      if (!user) return null;
       const targetTrip = (dataRef.current.trips ?? []).find((t) => t.id === tripId);
+      const isMember =
+        targetTrip?.organizerId === user.id ||
+        dataRef.current.members.some((m) => m.tripId === tripId && m.userId === user.id);
+      if (!isMember) return null;
       const existing = (dataRef.current.tripInvitations ?? []).find(
         (inv) => inv.tripId === tripId && inv.isActive
       );
@@ -3287,7 +3503,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       void queueMutation('invitation', 'upsert', inv);
       return inv;
     },
-    [appendLog, getRoleForTrip, queueMutation, user]
+    [appendLog, queueMutation, user]
   );
 
   const regenerateTripInvitation = useCallback(
@@ -3438,6 +3654,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     tripActivityLogs,
     pendingInviteToken,
     pendingInvitePreview,
+    pendingTripInvites,
+    refreshPendingTripInvites,
+    searchRegisteredUsers,
+    inviteUserToTrip,
+    respondToTripInvite,
+    transferTripOwnership,
     dismissPendingInvite,
     previewTripInvitation,
     acceptTripInvitation,

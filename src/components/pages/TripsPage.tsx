@@ -84,7 +84,7 @@ export function TripsPage({
                 </h3>
                 {isSelected && <Badge variant="emerald">Active</Badge>}
                 <Badge variant="neutral">
-                  {isAdmin ? 'Admin' : 'Member'}
+                  {isAdmin ? 'Trip Lead' : 'Member'}
                 </Badge>
                 {trip.readOnly && (
                   <Badge variant="neutral">

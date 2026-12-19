@@ -3,6 +3,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   AlertCircle,
   Check,
+  Crown,
   MoreVertical,
   Share2,
   Trash2,
@@ -42,6 +43,7 @@ export function ContributionsPage({
     tripContributions,
     updateMemberFund,
     deleteMember,
+    transferTripOwnership,
     pushToast,
   } = useTripLedger();
 
@@ -205,7 +207,7 @@ export function ContributionsPage({
           )}
         </div>
 
-        {isActiveTripAdmin && (
+        {!activeTrip.readOnly && (
           <div className="flex items-center gap-2">
             {onShareTrip && (
               <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={onShareTrip}>
@@ -213,12 +215,10 @@ export function ContributionsPage({
                 Invite
               </Button>
             )}
-            {!isReadOnly && (
-              <Button type="button" variant="default" size="sm" className="rounded-full" onClick={onAddMember}>
-                <UserPlus className="h-3.5 w-3.5" />
-                Add Member
-              </Button>
-            )}
+            <Button type="button" variant="default" size="sm" className="rounded-full" onClick={onAddMember}>
+              <UserPlus className="h-3.5 w-3.5" />
+              Add Member
+            </Button>
           </div>
         )}
       </div>
@@ -250,7 +250,7 @@ export function ContributionsPage({
 
       {!isActiveTripAdmin && (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--muted)]/60 px-3.5 py-2.5 text-xs font-medium text-[var(--muted-foreground)]">
-          View-only access. Only the trip admin can add members or edit pooled fund contributions.
+          You can add or invite members. Only the Trip Lead can edit fund amounts, remove members, or close the trip.
         </div>
       )}
 
@@ -301,6 +301,9 @@ export function ContributionsPage({
 
               const value = drafts[member.id] ?? '';
               const isConfirmingDelete = confirmDeleteId === member.id;
+              const isTripLead =
+                (member.userId && activeTrip.organizerId === member.userId) ||
+                member.role === 'admin';
 
               if (isConfirmingDelete) {
                 return (
@@ -348,20 +351,41 @@ export function ContributionsPage({
                       aria-label={`Edit ${member.fullName}`}
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full -ml-1 hover:bg-[var(--muted)]/50 disabled:hover:bg-transparent transition-smooth cursor-pointer disabled:cursor-default"
                     >
-                      <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F3F3F3] text-xs font-bold text-[#111111] dark:bg-[#292929] dark:text-white">
-                        {initials || 'M'}
+                      <span className="flex h-9 w-9 overflow-hidden items-center justify-center rounded-full bg-[#F3F3F3] text-xs font-bold text-[#111111] dark:bg-[#292929] dark:text-white">
+                        {member.avatarUrl ? (
+                          <img
+                            src={member.avatarUrl}
+                            alt={member.fullName}
+                            referrerPolicy="no-referrer"
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          initials || 'M'
+                        )}
                       </span>
                     </button>
 
                     <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        disabled={isReadOnly}
-                        onClick={() => onEditMember(member)}
-                        className="block max-w-full truncate text-left text-sm font-semibold hover:underline disabled:hover:no-underline cursor-pointer disabled:cursor-default"
-                      >
-                        {member.fullName}
-                      </button>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => onEditMember(member)}
+                          className="block max-w-full truncate text-left text-sm font-semibold hover:underline disabled:hover:no-underline cursor-pointer disabled:cursor-default"
+                        >
+                          {member.fullName}
+                        </button>
+                        {isTripLead && (
+                          <span className="shrink-0 rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-bold text-white dark:bg-white dark:text-[#111111]">
+                            Trip Lead
+                          </span>
+                        )}
+                      </div>
+                      {member.username && (
+                        <p className="text-xs text-[var(--muted-foreground)] truncate">
+                          @{member.username}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -384,7 +408,7 @@ export function ContributionsPage({
                       />
                     </div>
 
-                    {!isReadOnly && (
+                    {!isReadOnly && !isTripLead && (
                       <DropdownMenu.Root>
                         <DropdownMenu.Trigger asChild>
                           <button
@@ -399,8 +423,19 @@ export function ContributionsPage({
                           <DropdownMenu.Content
                             align="end"
                             sideOffset={4}
-                            className="z-50 min-w-[168px] rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 text-[var(--card-foreground)] shadow-xl"
+                            className="z-50 min-w-[196px] rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 text-[var(--card-foreground)] shadow-xl"
                           >
+                            {member.userId && (
+                              <DropdownMenu.Item
+                                onSelect={() => {
+                                  void transferTripOwnership(activeTrip.id, member.id);
+                                }}
+                                className="flex min-h-[44px] items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold outline-none hover:bg-[var(--muted)] cursor-pointer"
+                              >
+                                <Crown className="h-4 w-4" />
+                                <span>Make Trip Lead</span>
+                              </DropdownMenu.Item>
+                            )}
                             <DropdownMenu.Item
                               onSelect={() => {
                                 setDeleteBlockedMsg(null);
@@ -424,7 +459,7 @@ export function ContributionsPage({
       )}
 
       {/* Add Member Button at Bottom */}
-      {!isReadOnly && (
+      {!activeTrip.readOnly && (
         <Button
           type="button"
           variant="secondary"

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   Link2,
   Paperclip,
   Plus,
   Share2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -46,17 +48,81 @@ export function DashboardPage({
     activeSummary,
     tripExpenses,
     tripMembers,
+    pendingTripInvites,
+    respondToTripInvite,
   } = useTripLedger();
 
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [respondingInviteId, setRespondingInviteId] = useState<string | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.avatarUrl]);
 
+  const handleRespondInvite = async (requestId: string, accept: boolean) => {
+    setRespondingInviteId(requestId);
+    try {
+      await respondToTripInvite(requestId, accept);
+    } finally {
+      setRespondingInviteId(null);
+    }
+  };
+
+  const pendingInvitesSection =
+    pendingTripInvites.length > 0 ? (
+      <section className="space-y-2.5 px-4 sm:px-6 lg:px-0">
+        {pendingTripInvites.map((inv) => {
+          const busy = respondingInviteId === inv.requestId;
+          return (
+            <div
+              key={inv.requestId}
+              className="rounded-3xl border border-[var(--border)] bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+                  Trip Invitation
+                </p>
+                <p className="font-display text-base font-bold truncate mt-0.5">
+                  {inv.tripName}
+                </p>
+                <p className="text-xs text-[var(--muted-foreground)]">
+                  {formatShortDate(inv.startDate)} – {formatShortDate(inv.endDate)} · Invited by{' '}
+                  {inv.invitedByName}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => void handleRespondInvite(inv.requestId, false)}
+                  className="rounded-full"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Decline
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => void handleRespondInvite(inv.requestId, true)}
+                  className="rounded-full"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Accept
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </section>
+    ) : null;
+
   if (!activeTrip || !activeSummary) {
     return (
-      <div className="mx-auto max-w-md mt-8">
+      <div className="mx-auto max-w-md mt-8 space-y-4">
+        {pendingInvitesSection}
         <Card>
           <CardContent className="p-8 text-center space-y-5">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
@@ -151,7 +217,7 @@ export function DashboardPage({
     : activeSummary.averageExpensePerPersonMinor;
 
   const canAddFund = isActiveTripAdmin && !isReadOnly;
-  const canShare = isActiveTripAdmin;
+  const canShare = Boolean(activeTrip);
 
   return (
     <div className="space-y-7">
@@ -327,6 +393,7 @@ export function DashboardPage({
       </section>
 
       {/* Recent Expenses on Clean White Background */}
+      {pendingInvitesSection}
       <section className="space-y-3.5 px-4 sm:px-6 lg:px-0">
         <div className="flex items-center justify-between px-1">
           <h2 className="font-display text-base font-bold tracking-tight text-[var(--foreground)]">

@@ -85,11 +85,32 @@ export interface Member {
   role?: TripRole;
   email?: string;
   fullName: string;
+  username?: string;
+  avatarUrl?: string;
   phone?: string;
   expectedContributionMinor: number;
   fundMinor?: number; // total amount contributed by this member (in minor units, e.g. paise)
   payMode?: MemberPayMode;
   notes?: string;
+  createdAt: string;
+}
+
+export interface RegisteredUserMatch {
+  userId: string;
+  fullName: string;
+  username?: string;
+  avatarUrl?: string;
+  alreadyMember: boolean;
+  pendingInvite: boolean;
+}
+
+export interface PendingTripInvite {
+  requestId: string;
+  tripId: string;
+  tripName: string;
+  startDate: string;
+  endDate: string;
+  invitedByName: string;
   createdAt: string;
 }
 

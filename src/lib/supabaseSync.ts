@@ -113,6 +113,8 @@ export async function fetchUserDataWithStatus(userId: string): Promise<FetchUser
       role: m.role === 'admin' ? 'admin' : 'member',
       email: m.email ? String(m.email) : undefined,
       fullName: String(m.full_name),
+      username: m.username ? String(m.username) : undefined,
+      avatarUrl: m.avatar_url ? String(m.avatar_url) : undefined,
       phone: m.phone ? String(m.phone) : undefined,
       expectedContributionMinor: Number(m.expected_contribution_minor ?? 0),
       fundMinor: m.fund_minor != null ? Number(m.fund_minor) : undefined,

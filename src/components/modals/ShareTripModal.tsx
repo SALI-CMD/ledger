@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Link2, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { Check, Copy, Link2, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -29,7 +29,7 @@ export function ShareTripModal({ open, onOpenChange, trip }: ShareTripModalProps
 
   const [copied, setCopied] = useState(false);
 
-  const isAdmin = trip ? getRoleForTrip(trip.id) === 'admin' : false;
+  const isTripLead = trip ? getRoleForTrip(trip.id) === 'admin' : false;
 
   const activeInvitation = useMemo(() => {
     if (!trip) return null;
@@ -39,9 +39,9 @@ export function ShareTripModal({ open, onOpenChange, trip }: ShareTripModalProps
   }, [trip, tripInvitations]);
 
   useEffect(() => {
-    if (!open || !trip || !isAdmin || activeInvitation) return;
+    if (!open || !trip || activeInvitation) return;
     createOrGetTripInvitation(trip.id);
-  }, [open, trip, isAdmin, activeInvitation, createOrGetTripInvitation]);
+  }, [open, trip, activeInvitation, createOrGetTripInvitation]);
 
   const inviteUrl = useMemo(() => {
     if (!activeInvitation) return '';
@@ -73,16 +73,11 @@ export function ShareTripModal({ open, onOpenChange, trip }: ShareTripModalProps
           <DialogTitle>Share {trip.name}</DialogTitle>
         </DialogHeader>
 
-        {!isAdmin ? (
-          <div className="rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 p-3.5 text-xs text-[var(--muted-foreground)] flex items-center gap-2.5">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-[#111111] dark:text-white" />
-            <span>Only the trip admin can manage invitation links.</span>
-          </div>
-        ) : !activeInvitation ? (
+        {!activeInvitation ? (
           <Button
             type="button"
             onClick={() => createOrGetTripInvitation(trip.id)}
-            className="w-full"
+            className="w-full rounded-full"
           >
             <Link2 className="h-4 w-4" />
             Generate Invitation Link
@@ -101,31 +96,33 @@ export function ShareTripModal({ open, onOpenChange, trip }: ShareTripModalProps
             <Button
               type="button"
               size="lg"
-              className="w-full rounded-2xl"
+              className="w-full rounded-full"
               onClick={() => void handleCopyLink()}
             >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
               {copied ? 'Copied Link' : 'Copy Link'}
             </Button>
 
-            <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]">
-              <button
-                type="button"
-                onClick={() => regenerateTripInvitation(trip.id)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Reset Link
-              </button>
-              <button
-                type="button"
-                onClick={() => revokeTripInvitation(activeInvitation.id)}
-                className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-red-600 hover:underline cursor-pointer"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Revoke Link
-              </button>
-            </div>
+            {isTripLead && (
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--border)]">
+                <button
+                  type="button"
+                  onClick={() => regenerateTripInvitation(trip.id)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Reset Link
+                </button>
+                <button
+                  type="button"
+                  onClick={() => revokeTripInvitation(activeInvitation.id)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 text-xs font-medium text-red-600 hover:underline cursor-pointer"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Revoke Link
+                </button>
+              </div>
+            )}
           </div>
         )}
       </DialogContent>

@@ -58,6 +58,7 @@ export function AppShell({
     theme,
     toggleTheme,
     signOut,
+    pendingTripInvites,
   } = useTripLedger();
 
   const [avatarFailed, setAvatarFailed] = React.useState(false);
@@ -226,6 +227,9 @@ export function AppShell({
                 >
                   <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} />
                   <span>{item.label}</span>
+                  {item.id === 'home' && pendingTripInvites.length > 0 && (
+                    <span className="h-2 w-2 rounded-full bg-current" aria-label="Pending invitation" />
+                  )}
                 </button>
               );
             })}
@@ -371,7 +375,12 @@ export function AppShell({
                       : 'text-[#888888] hover:text-white/80'
                   )}
                 >
-                  <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
+                  <span className="relative">
+                    <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2 : 1.75} />
+                    {item.id === 'home' && pendingTripInvites.length > 0 && (
+                      <span className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-white ring-2 ring-[#111111]" />
+                    )}
+                  </span>
                   <span>{item.label}</span>
                 </button>
               );
