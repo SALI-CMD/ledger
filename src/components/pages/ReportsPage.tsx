@@ -26,7 +26,7 @@ import {
   exportExpensesCsv,
   exportSettlementsCsv,
 } from '@/lib/exports';
-import { formatShortDate } from '@/lib/utils';
+import { formatShortDate, getPublicAppOrigin } from '@/lib/utils';
 
 export function ReportsPage() {
   const {
@@ -100,7 +100,7 @@ export function ReportsPage() {
   const memberMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
   const activeShare = tripSharedReports.find((r) => !r.isRevoked);
   const activeShareUrl = activeShare
-    ? `${window.location.origin}/?share=${activeShare.shareToken}`
+    ? `${getPublicAppOrigin()}/?share=${activeShare.shareToken}`
     : undefined;
 
   const handleCopySummary = async () => {

@@ -23,12 +23,12 @@ describe('Trip Invitation URL utilities', () => {
   });
 
   it('extracts invite tokens from /join/ URLs, legacy ?invite= URLs, and raw codes', () => {
-    expect(extractInviteTokenOrCode('https://ledger-delta-sable.vercel.app/join/ooty-a8k2m9x7')).toBe(
-      'ooty-a8k2m9x7'
+    expect(extractInviteTokenOrCode('https://tripledgerbysali.vercel.app/join/ooty-a8k2m9')).toBe(
+      'ooty-a8k2m9'
     );
-    expect(extractInviteTokenOrCode('/join/ooty-a8k2m9x7')).toBe('ooty-a8k2m9x7');
+    expect(extractInviteTokenOrCode('/join/ooty-a8k2m9')).toBe('ooty-a8k2m9');
     expect(
-      extractInviteTokenOrCode('https://ledger-delta-sable.vercel.app/?invite=legacytok123')
+      extractInviteTokenOrCode('https://tripledgerbysali.vercel.app/?invite=legacytok123')
     ).toBe('legacytok123');
     expect(extractInviteTokenOrCode('TL-849201')).toBe('TL-849201');
   });

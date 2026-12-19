@@ -161,7 +161,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
                   setInputValue(e.target.value);
                   setError(null);
                 }}
-                placeholder="https://ledger-delta-sable.vercel.app/join/..."
+                placeholder="https://tripledgerbysali.vercel.app/join/..."
                 disabled={joining}
               />
               <Button type="submit" variant="outline" disabled={checking || joining || !isOnline}>

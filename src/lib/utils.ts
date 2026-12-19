@@ -177,7 +177,7 @@ export function fileToDataUrl(file: File, maxDimension = 1200): Promise<string> 
   });
 }
 
-export const PRODUCTION_APP_URL = 'https://ledger-delta-sable.vercel.app';
+export const PRODUCTION_APP_URL = 'https://tripledgerbysali.vercel.app';
 
 export function getPublicAppOrigin(): string {
   const configured =

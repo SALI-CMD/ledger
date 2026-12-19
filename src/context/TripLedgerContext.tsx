@@ -3069,10 +3069,12 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         (inv) => inv.tripId === tripId && inv.isActive
       );
 
-      // Automatically shorten any legacy long hex invitation token to the short slug format
+      // Automatically shorten/slugify any legacy un-slugged or overly long invitation token
       const needsShortening =
         existing &&
-        (/^[0-9a-f]{24,}$/i.test(existing.inviteToken) || existing.inviteToken.length > 36);
+        (!existing.inviteToken.includes('-') ||
+          /^[0-9a-f]{24,}$/i.test(existing.inviteToken) ||
+          existing.inviteToken.length > 36);
       if (existing && !needsShortening) return existing;
 
       if (existing && needsShortening) {
