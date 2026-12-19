@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTripInviteUrl,
+  deriveTripStatusFromDates,
   extractInviteTokenOrCode,
   generateTripInviteToken,
   getPublicAppOrigin,
@@ -31,5 +32,12 @@ describe('Trip Invitation URL utilities', () => {
       extractInviteTokenOrCode('https://tripledgerbysali.vercel.app/?invite=legacytok123')
     ).toBe('legacytok123');
     expect(extractInviteTokenOrCode('TL-849201')).toBe('TL-849201');
+  });
+
+  it('derives trip status accurately from start and end dates', () => {
+    expect(deriveTripStatusFromDates('2026-12-25', '2026-12-28', '2026-12-19')).toBe('upcoming');
+    expect(deriveTripStatusFromDates('2026-12-19', '2026-12-19', '2026-12-19')).toBe('ongoing');
+    expect(deriveTripStatusFromDates('2026-12-15', '2026-12-22', '2026-12-19')).toBe('ongoing');
+    expect(deriveTripStatusFromDates('2026-12-10', '2026-12-15', '2026-12-19')).toBe('completed');
   });
 });

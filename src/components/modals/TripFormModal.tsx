@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Briefcase, Upload } from 'lucide-react';
+import { Briefcase } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input, Label, Select, Textarea } from '@/components/ui/input';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input, Label } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { SUPPORTED_CURRENCIES } from '@/lib/constants';
-import { formatMajorInput, getCurrencyConfig, toMinorUnits } from '@/lib/currency';
-import { fileToDataUrl, todayIsoDate } from '@/lib/utils';
-import type { Trip, TripStatus } from '@/types';
+import { deriveTripStatusFromDates, todayIsoDate } from '@/lib/utils';
+import type { Trip } from '@/types';
 
 interface TripFormModalProps {
   open: boolean;
@@ -16,86 +14,69 @@ interface TripFormModalProps {
 }
 
 export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModalProps) {
-  const { user, createTrip, updateTrip, pushToast } = useTripLedger();
+  const { createTrip, updateTrip, pushToast } = useTripLedger();
 
   const [name, setName] = useState('');
-  const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState(todayIsoDate());
   const [endDate, setEndDate] = useState(todayIsoDate());
-  const [description, setDescription] = useState('');
-  const [coverImage, setCoverImage] = useState<string | undefined>(undefined);
-  const [estimatedBudget, setEstimatedBudget] = useState('');
-  const [expectedContribution, setExpectedContribution] = useState('');
-  const [currency, setCurrency] = useState(user?.defaultCurrency ?? 'INR');
-  const [status, setStatus] = useState<TripStatus>('upcoming');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    setError(null);
     if (editingTrip) {
       setName(editingTrip.name);
-      setDestination(editingTrip.destination);
-      setStartDate(editingTrip.startDate);
-      setEndDate(editingTrip.endDate);
-      setDescription(editingTrip.description ?? '');
-      setCoverImage(editingTrip.coverImage);
-      setEstimatedBudget(formatMajorInput(editingTrip.estimatedBudgetMinor));
-      setExpectedContribution(formatMajorInput(editingTrip.expectedContributionMinor));
-      setCurrency(editingTrip.currency);
-      setStatus(editingTrip.status);
+      setStartDate(editingTrip.startDate || todayIsoDate());
+      setEndDate(editingTrip.endDate || todayIsoDate());
     } else {
+      const today = todayIsoDate();
       setName('');
-      setDestination('');
-      setStartDate(todayIsoDate());
-      setEndDate(todayIsoDate());
-      setDescription('');
-      setCoverImage(undefined);
-      setEstimatedBudget('');
-      setExpectedContribution('');
-      setCurrency(user?.defaultCurrency ?? 'INR');
-      setStatus('upcoming');
+      setStartDate(today);
+      setEndDate(today);
     }
-  }, [open, editingTrip, user?.defaultCurrency]);
-
-  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const url = await fileToDataUrl(file);
-    setCoverImage(url);
-  };
+  }, [open, editingTrip]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cfg = getCurrencyConfig(currency);
-    const budgetMinor = toMinorUnits(estimatedBudget || '0', cfg.decimals);
-    const contribMinor = toMinorUnits(expectedContribution || '0', cfg.decimals);
+    const trimmedName = name.trim();
+    if (!trimmedName) {
+      setError('Please enter a trip name.');
+      return;
+    }
+    if (!startDate || !endDate) {
+      setError('Please select both start and end dates.');
+      return;
+    }
+    if (endDate < startDate) {
+      setError('End date cannot be earlier than start date.');
+      return;
+    }
+
+    const derivedStatus = editingTrip?.readOnly
+      ? 'completed'
+      : deriveTripStatusFromDates(startDate, endDate);
 
     if (editingTrip) {
       updateTrip(editingTrip.id, {
-        name: name.trim(),
-        destination: destination.trim(),
+        name: trimmedName,
+        destination: trimmedName,
         startDate,
         endDate,
-        description: description.trim() || undefined,
-        coverImage,
-        estimatedBudgetMinor: budgetMinor,
-        expectedContributionMinor: contribMinor,
-        currency,
-        status,
-        readOnly: status === 'completed',
+        currency: editingTrip.currency || 'INR',
+        status: derivedStatus,
+        readOnly: Boolean(editingTrip.readOnly),
       });
       pushToast({ title: 'Trip updated', variant: 'success' });
     } else {
       createTrip({
-        name: name.trim(),
-        destination: destination.trim(),
+        name: trimmedName,
+        destination: trimmedName,
         startDate,
         endDate,
-        description: description.trim() || undefined,
-        coverImage,
-        estimatedBudgetMinor: budgetMinor,
-        expectedContributionMinor: contribMinor,
-        currency,
-        status,
+        estimatedBudgetMinor: 0,
+        expectedContributionMinor: 0,
+        currency: 'INR',
+        status: derivedStatus,
       });
     }
     onOpenChange(false);
@@ -103,41 +84,38 @@ export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModal
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#DCEFE5] text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
               <Briefcase className="h-4 w-4" />
             </div>
             <DialogTitle>{editingTrip ? 'Edit Trip' : 'Create New Trip'}</DialogTitle>
           </div>
-          <DialogDescription>
-            Configure destination, dates, budget, and per-member expected contribution.
-          </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div>
-              <Label htmlFor="trip-name">Trip Name</Label>
-              <Input
-                id="trip-name"
-                placeholder="e.g., Munnar Weekend"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-              />
+        <form noValidate onSubmit={handleSubmit} className="space-y-4">
+          {error && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+            >
+              {error}
             </div>
-            <div>
-              <Label htmlFor="trip-dest">Destination</Label>
-              <Input
-                id="trip-dest"
-                placeholder="e.g., Munnar, Kerala"
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                required
-              />
-            </div>
+          )}
+
+          <div>
+            <Label htmlFor="trip-name">Trip Name</Label>
+            <Input
+              id="trip-name"
+              placeholder="e.g., Ooty or Munnar Weekend"
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (error) setError(null);
+              }}
+              required
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -147,7 +125,11 @@ export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModal
                 id="trip-start"
                 type="date"
                 value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartDate(nextStart);
+                  if (error) setError(null);
+                }}
                 required
               />
             </div>
@@ -156,89 +138,15 @@ export function TripFormModal({ open, onOpenChange, editingTrip }: TripFormModal
               <Input
                 id="trip-end"
                 type="date"
+                min={startDate}
                 value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
+                onChange={(e) => {
+                  setEndDate(e.target.value);
+                  if (error) setError(null);
+                }}
                 required
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div>
-              <Label htmlFor="trip-budget">Estimated Budget</Label>
-              <Input
-                id="trip-budget"
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="25000"
-                value={estimatedBudget}
-                onChange={(e) => setEstimatedBudget(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="trip-contrib">Contribution / Person</Label>
-              <Input
-                id="trip-contrib"
-                type="number"
-                step="0.01"
-                min="0"
-                placeholder="2500"
-                value={expectedContribution}
-                onChange={(e) => setExpectedContribution(e.target.value)}
-              />
-            </div>
-            <div>
-              <Label htmlFor="trip-currency">Currency</Label>
-              <Select
-                id="trip-currency"
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value)}
-              >
-                {SUPPORTED_CURRENCIES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.code} ({c.symbol.trim()})
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
-
-          <div>
-            <Label htmlFor="trip-status">Trip Status</Label>
-            <Select
-              id="trip-status"
-              value={status}
-              onChange={(e) => setStatus(e.target.value as TripStatus)}
-            >
-              <option value="upcoming">Upcoming</option>
-              <option value="ongoing">Ongoing</option>
-              <option value="completed">Completed</option>
-            </Select>
-          </div>
-
-          <div>
-            <Label htmlFor="trip-desc">Description (Optional)</Label>
-            <Textarea
-              id="trip-desc"
-              placeholder="Itinerary highlights or notes..."
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <Label>Cover Image (Optional)</Label>
-            <label className="flex items-center justify-center gap-2 rounded-xl border border-dashed border-[var(--border)] px-4 py-3 text-xs font-semibold text-[var(--muted-foreground)] hover:bg-[var(--muted)] cursor-pointer transition-smooth">
-              <Upload className="h-4 w-4" />
-              {coverImage ? 'Change Cover Image' : 'Upload Cover Image'}
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => void handleCoverUpload(e)}
-              />
-            </label>
           </div>
 
           <Button type="submit" className="w-full" size="lg">

@@ -170,7 +170,7 @@ export function TripsPage({
                   <Copy className="h-3.5 w-3.5" />
                   Duplicate
                 </Button>
-                {trip.status !== 'completed' ? (
+                {!trip.readOnly ? (
                   <Button
                     size="sm"
                     variant="secondary"

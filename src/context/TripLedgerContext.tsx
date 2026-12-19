@@ -38,6 +38,7 @@ import {
 } from '@/lib/supabase';
 import { fetchUserDataWithStatus } from '@/lib/supabaseSync';
 import {
+  deriveTripStatusFromDates,
   extractInviteTokenOrCode,
   generateId,
   generateTripInviteToken,
@@ -1987,12 +1988,26 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       const now = new Date().toISOString();
       const tripId = generateId('trip');
       if (!user) throw new Error('Must be signed in to create a trip.');
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        throw new Error('Trip name is required.');
+      }
+      if (!input.startDate || !input.endDate || input.endDate < input.startDate) {
+        throw new Error('End date cannot be earlier than start date.');
+      }
+      const derivedStatus = deriveTripStatusFromDates(input.startDate, input.endDate);
       const newTrip: Trip = {
         ...input,
+        name: trimmedName,
+        destination: (input.destination || trimmedName).trim(),
+        currency: input.currency || 'INR',
+        estimatedBudgetMinor: input.estimatedBudgetMinor ?? 0,
+        expectedContributionMinor: input.expectedContributionMinor ?? 0,
+        status: derivedStatus,
         id: tripId,
         organizerId: user.id,
         archived: false,
-        readOnly: input.status === 'completed',
+        readOnly: false,
         createdAt: now,
         updatedAt: now,
       };
@@ -2027,16 +2042,45 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     (tripId: string, updates: Partial<Trip>) => {
       if (getRoleForTrip(tripId) !== 'admin') return;
       const existing = data.trips.find((t) => t.id === tripId);
-      const updated = existing
-        ? { ...existing, ...updates, updatedAt: new Date().toISOString() }
-        : null;
+      if (!existing) return;
+
+      const nextStart = updates.startDate ?? existing.startDate;
+      const nextEnd = updates.endDate ?? existing.endDate;
+      if (nextStart && nextEnd && nextEnd < nextStart) return;
+
+      const nextName =
+        updates.name !== undefined ? updates.name.trim() : existing.name;
+      if (!nextName) return;
+
+      const isManuallyClosed = existing.readOnly && existing.status === 'completed';
+      const nextStatus: TripStatus =
+        updates.status !== undefined
+          ? updates.status
+          : isManuallyClosed
+            ? 'completed'
+            : updates.startDate !== undefined || updates.endDate !== undefined
+              ? deriveTripStatusFromDates(nextStart, nextEnd)
+              : existing.status;
+      const nextReadOnly =
+        updates.readOnly !== undefined
+          ? updates.readOnly
+          : isManuallyClosed
+            ? true
+            : existing.readOnly;
+
+      const mergedUpdates: Partial<Trip> = {
+        ...updates,
+        name: nextName,
+        status: nextStatus,
+        readOnly: nextReadOnly,
+        updatedAt: new Date().toISOString(),
+      };
+      const updated = { ...existing, ...mergedUpdates };
       setData((prev) => ({
         ...prev,
-        trips: prev.trips.map((t) =>
-          t.id === tripId ? { ...t, ...updates, updatedAt: new Date().toISOString() } : t
-        ),
+        trips: prev.trips.map((t) => (t.id === tripId ? { ...t, ...mergedUpdates } : t)),
       }));
-      if (updated) void queueMutation('trip', 'upsert', updated);
+      void queueMutation('trip', 'upsert', updated);
     },
     [data.trips, getRoleForTrip, queueMutation]
   );
@@ -2044,30 +2088,36 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const setTripStatus = useCallback(
     (tripId: string, status: TripStatus) => {
       if (getRoleForTrip(tripId) !== 'admin') return;
-      const readOnly = status === 'completed';
       const existing = data.trips.find((t) => t.id === tripId);
+      const readOnly = status === 'completed';
+      const nextStatus =
+        readOnly
+          ? 'completed'
+          : existing
+            ? deriveTripStatusFromDates(existing.startDate, existing.endDate)
+            : status;
       const updated = existing
-        ? { ...existing, status, readOnly, updatedAt: new Date().toISOString() }
+        ? { ...existing, status: nextStatus, readOnly, updatedAt: new Date().toISOString() }
         : null;
       const log = appendLog(
         tripId,
         'trip',
         'status_changed',
-        status === 'completed' ? 'Closed trip (read-only mode)' : `Reopened trip as ${status}`
+        readOnly ? 'Closed trip (read-only mode)' : `Reopened trip as ${nextStatus}`
       );
       setData((prev) => ({
         ...prev,
         trips: prev.trips.map((t) =>
           t.id === tripId
-            ? { ...t, status, readOnly, updatedAt: new Date().toISOString() }
+            ? { ...t, status: nextStatus, readOnly, updatedAt: new Date().toISOString() }
             : t
         ),
         activityLogs: [log, ...prev.activityLogs],
       }));
       if (updated) void queueMutation('trip', 'upsert', updated);
       pushToast({
-        title: status === 'completed' ? 'Trip closed' : 'Trip reopened',
-        description: status === 'completed' ? 'Trip is now in read-only mode.' : 'Editing is enabled again.',
+        title: readOnly ? 'Trip closed' : 'Trip reopened',
+        description: readOnly ? 'Trip is now in read-only mode.' : 'Editing is enabled again.',
         variant: 'success',
       });
     },

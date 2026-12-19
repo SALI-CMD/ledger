@@ -65,6 +65,17 @@ export function todayIsoDate(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function deriveTripStatusFromDates(
+  startDate: string,
+  endDate: string,
+  referenceDate: string = todayIsoDate()
+): 'upcoming' | 'ongoing' | 'completed' {
+  if (!startDate || !endDate) return 'upcoming';
+  if (referenceDate < startDate) return 'upcoming';
+  if (referenceDate > endDate) return 'completed';
+  return 'ongoing';
+}
+
 export interface TripProgressInfo {
   totalDays: number;
   currentDay: number;
