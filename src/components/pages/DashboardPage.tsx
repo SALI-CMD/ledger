@@ -1,14 +1,10 @@
-import { useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
   CheckCircle2,
   Circle,
-  Clock,
   History,
-  Info,
   Link2,
-  MapPin,
   Paperclip,
   Plus,
   Receipt,
@@ -39,13 +35,6 @@ interface DashboardPageProps {
   onOpenExpenses: () => void;
 }
 
-function getMemberInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'M';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 export function DashboardPage({
   onOpenContributions,
   onAddExpense,
@@ -68,8 +57,6 @@ export function DashboardPage({
     tripExpenses,
     tripMembers,
   } = useTripLedger();
-
-  const [showMoneyTip, setShowMoneyTip] = useState(false);
 
   if (!activeTrip || !activeSummary) {
     return (
@@ -191,100 +178,39 @@ export function DashboardPage({
     <div className="space-y-5">
       {/* Trip Hero Card */}
       <Card className="overflow-hidden border-[#134E3D]/15 bg-[#134E3D] text-white dark:bg-[#132922]">
-        <CardContent className="p-5 sm:p-6">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-            <div className="space-y-1.5 min-w-0">
+        <CardContent className="p-4 sm:p-5">
+          <div className="flex items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge className="bg-white/15 text-white hover:bg-white/20">
-                  {activeTrip.status.toUpperCase()}
-                </Badge>
                 <Badge className="bg-white/15 text-white hover:bg-white/20">
                   {activeTripRole === 'admin' ? 'Admin' : 'Member'}
                 </Badge>
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#DCEFE5] px-2.5 py-0.5 text-xs font-bold text-[#134E3D]">
-                  <Clock className="h-3 w-3" />
-                  {progress.label}
-                </span>
                 <span className="inline-flex items-center gap-1 text-xs text-[#DCEFE5]">
                   <Users className="h-3.5 w-3.5" />
-                  {activeSummary.totalMembers} Members
+                  {activeSummary.totalMembers}{' '}
+                  {activeSummary.totalMembers === 1 ? 'Member' : 'Members'}
                 </span>
               </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight truncate">
+              <h1 className="font-display text-xl sm:text-2xl font-extrabold tracking-tight truncate">
                 {activeTrip.name}
               </h1>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs sm:text-sm text-[#DCEFE5]">
-                <span className="inline-flex items-center gap-1.5">
-                  <MapPin className="h-3.5 w-3.5 shrink-0" />
-                  {activeTrip.destination}
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <Calendar className="h-3.5 w-3.5 shrink-0" />
+              <p className="inline-flex items-center gap-1.5 text-xs text-[#DCEFE5]">
+                <Calendar className="h-3.5 w-3.5 shrink-0" />
+                <span>
                   {formatShortDate(activeTrip.startDate)} – {formatShortDate(activeTrip.endDate)}
                 </span>
-              </div>
-              {tripMembers.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {tripMembers.slice(0, 6).map((m) => {
-                    const isMemberAdmin =
-                      m.role === 'admin' || m.userId === activeTrip.organizerId;
-                    return (
-                      <span
-                        key={m.id}
-                        title={`${m.fullName} (${isMemberAdmin ? 'Admin' : 'Member'})`}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-2 py-0.5 text-[11px] font-medium text-white"
-                      >
-                        <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#DCEFE5] text-[9px] font-bold text-[#134E3D]">
-                          {getMemberInitials(m.fullName)}
-                        </span>
-                        <span className="max-w-[80px] truncate">{m.fullName.split(' ')[0]}</span>
-                        {isMemberAdmin && (
-                          <span className="text-[9px] font-bold uppercase text-[#6EE7B7]">
-                            Admin
-                          </span>
-                        )}
-                      </span>
-                    );
-                  })}
-                  {tripMembers.length > 6 && (
-                    <span className="text-[11px] font-semibold text-[#DCEFE5]">
-                      +{tripMembers.length - 6} more
-                    </span>
-                  )}
-                </div>
-              )}
+              </p>
             </div>
 
-            <div className="rounded-2xl bg-white/10 px-4 py-3 sm:text-right shrink-0">
-              <div className="flex items-center sm:justify-end gap-1.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#DCEFE5]">
-                  Available Pool Balance
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setShowMoneyTip((v) => !v)}
-                  aria-label="Explain budget versus pooled contributions"
-                  title="Budget is your planned spending cap; Contributions are the money members pooled together."
-                  className="rounded-full p-0.5 text-[#DCEFE5] hover:bg-white/15 cursor-pointer"
-                >
-                  <Info className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <p
-                className={`font-display text-2xl sm:text-3xl font-extrabold tabular-nums mt-0.5 ${
-                  balanceNegative ? 'text-red-300' : 'text-white'
-                }`}
-              >
-                {formatCurrency(activeSummary.availablePooledBalanceMinor, c)}
+            <div className="shrink-0 rounded-xl bg-white/10 px-3.5 py-2.5 text-right sm:px-4">
+              <p className="text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[#DCEFE5]">
+                Total Expenses
+              </p>
+              <p className="font-display text-xl sm:text-2xl font-extrabold tabular-nums text-white mt-0.5">
+                {formatCurrency(activeSummary.totalExpensesMinor, c)}
               </p>
             </div>
           </div>
-
-          {showMoneyTip && (
-            <div className="mt-3 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs text-[#DCEFE5]">
-              <strong>Contributions vs. Budget:</strong> Contributions are the money members actually pooled together ({formatCurrency(activeSummary.totalCollectedFundMinor, c)}). Budget is your optional spending cap ({activeTrip.estimatedBudgetMinor > 0 ? formatCurrency(activeTrip.estimatedBudgetMinor, c) : 'not set'}).
-            </div>
-          )}
 
           {/* Budget Utilization Bar — shown only when a separate budget is set */}
           {hasSeparateBudget && (
