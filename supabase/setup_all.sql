@@ -488,9 +488,9 @@ DROP POLICY IF EXISTS "Trip members view trips" ON public.trips;
 DROP POLICY IF EXISTS "Admins insert own trips" ON public.trips;
 DROP POLICY IF EXISTS "Admins update own trips" ON public.trips;
 DROP POLICY IF EXISTS "Admins delete own trips" ON public.trips;
-CREATE POLICY "Trip members view trips" ON public.trips FOR SELECT TO authenticated USING (public.is_trip_member(id));
+CREATE POLICY "Trip members view trips" ON public.trips FOR SELECT TO authenticated USING (organizer_id = (select auth.uid()) OR public.is_trip_member(id));
 CREATE POLICY "Admins insert own trips" ON public.trips FOR INSERT TO authenticated WITH CHECK (organizer_id = (select auth.uid()));
-CREATE POLICY "Admins update own trips" ON public.trips FOR UPDATE TO authenticated USING (public.is_trip_admin(id)) WITH CHECK (public.is_trip_admin(id));
+CREATE POLICY "Admins update own trips" ON public.trips FOR UPDATE TO authenticated USING (organizer_id = (select auth.uid()) OR public.is_trip_admin(id)) WITH CHECK (organizer_id = (select auth.uid()) OR public.is_trip_admin(id));
 CREATE POLICY "Admins delete own trips" ON public.trips FOR DELETE TO authenticated USING (public.is_trip_admin(id));
 
 DROP POLICY IF EXISTS "Organizers manage trip categories" ON public.categories;

@@ -1891,10 +1891,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
   const getRoleForTrip = useCallback(
     (tripId: string): TripRole => {
-      const trip = data.trips.find((t) => t.id === tripId);
-      return resolveTripRole(trip, data.members, user?.id);
+      const trip = dataRef.current.trips.find((t) => t.id === tripId);
+      return resolveTripRole(trip, dataRef.current.members, user?.id);
     },
-    [data.members, data.trips, user?.id]
+    [user?.id]
   );
 
   const activeTrip = useMemo(() => {
@@ -2293,7 +2293,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       });
       return member;
     },
-    [appendLog, queueMutation]
+    [appendLog, getRoleForTrip, queueMutation]
   );
 
   const updateMember = useCallback(
