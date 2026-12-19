@@ -11,7 +11,6 @@ import {
   Trash2,
 } from 'lucide-react';
 import { BudgetsPage } from '@/components/pages/BudgetsPage';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { CategoryIcon } from '@/components/ui/category-icon';
@@ -270,19 +269,14 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5E5E5] bg-white text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white mt-0.5">
                             <CategoryIcon categoryName={exp.categoryName} className="h-4 w-4" />
                           </div>
-                          <div className="space-y-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="font-display text-base font-bold truncate">
-                                {exp.title}
-                              </h3>
-                              <Badge variant="default" className="bg-white dark:bg-[#292929] border border-[var(--border)]">
-                                {exp.categoryName}
-                              </Badge>
-                              <span className="text-xs font-medium text-[var(--muted-foreground)]">
-                                Paid by {payer}
-                                {exp.paymentSource === 'personal' ? ' (Personal)' : ''}
-                              </span>
-                            </div>
+                          <div className="space-y-0.5 min-w-0">
+                            <h3 className="font-display text-base font-bold truncate">
+                              {exp.title}
+                            </h3>
+                            <p className="text-xs font-medium text-[var(--muted-foreground)]">
+                              Paid by {payer}
+                              {exp.paymentSource === 'personal' ? ' (Personal)' : ''} · {exp.categoryName}
+                            </p>
                             <p className="text-xs text-[var(--muted-foreground)]">
                               {formatDateTime(exp.dateTime)} · Split:{' '}
                               {exp.splitType.replace('_', ' ')} (

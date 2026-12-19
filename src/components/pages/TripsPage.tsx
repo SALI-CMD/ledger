@@ -83,24 +83,13 @@ export function TripsPage({
                   {trip.name}
                 </h3>
                 {isSelected && <Badge variant="emerald">Active</Badge>}
-                <Badge variant={isAdmin ? 'emerald' : 'info'}>
+                <Badge variant="neutral">
                   {isAdmin ? 'Admin' : 'Member'}
                 </Badge>
-                <Badge
-                  variant={
-                    trip.status === 'completed'
-                      ? 'neutral'
-                      : trip.status === 'ongoing'
-                        ? 'default'
-                        : 'info'
-                  }
-                >
-                  {trip.status}
-                </Badge>
                 {trip.readOnly && (
-                  <Badge variant="warning">
+                  <Badge variant="neutral">
                     <Lock className="h-3 w-3" />
-                    Read-only
+                    Closed
                   </Badge>
                 )}
               </div>

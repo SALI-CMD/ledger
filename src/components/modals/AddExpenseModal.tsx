@@ -37,13 +37,13 @@ const SIMPLE_CATEGORIES: SimpleCategoryDef[] = [
     label: 'Food',
     matchNames: ['Food', 'Tea and Snacks'],
     fallbackCategoryName: 'Food',
-    color: '#2563EB',
+    color: '#111111',
   },
   {
     label: 'Fuel',
     matchNames: ['Petrol / Diesel', 'Fuel'],
     fallbackCategoryName: 'Petrol / Diesel',
-    color: '#D97706',
+    color: '#292929',
   },
   {
     label: 'Travel',
@@ -55,19 +55,19 @@ const SIMPLE_CATEGORIES: SimpleCategoryDef[] = [
     label: 'Stay',
     matchNames: ['Accommodation', 'Stay'],
     fallbackCategoryName: 'Accommodation',
-    color: '#7C3AED',
+    color: '#444444',
   },
   {
     label: 'Tickets',
     matchNames: ['Entry Tickets', 'Tickets', 'Activities'],
     fallbackCategoryName: 'Entry Tickets',
-    color: '#DB2777',
+    color: '#555555',
   },
   {
     label: 'Other',
     matchNames: ['Others', 'Other', 'Shopping', 'Emergency'],
     fallbackCategoryName: 'Others',
-    color: '#64748B',
+    color: '#666666',
   },
 ];
 

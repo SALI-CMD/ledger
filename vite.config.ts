@@ -82,8 +82,8 @@ export default defineConfig(({ mode }) => {
           short_name: 'Ledger',
           description:
             'TripLedger — Travel Together. Track Better. Mobile-first trip fund & expense management.',
-          theme_color: '#134E3D',
-          background_color: '#F6F7F6',
+          theme_color: '#111111',
+          background_color: '#FFFFFF',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',
