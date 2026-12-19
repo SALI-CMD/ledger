@@ -3,30 +3,36 @@ import {
   CheckCircle2,
   Copy,
   Download,
+  FileSpreadsheet,
   FileText,
   Link2,
-  Lock,
   MessageCircle,
+  MoreVertical,
+  RotateCcw,
   Share2,
-  ShieldOff,
+  Trash2,
 } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Input, Label, Select } from '@/components/ui/input';
+import { Card, CardContent } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { calculateTripFinancials, isSharedEqualExpense } from '@/lib/calculations';
+import { calculateTripFinancials } from '@/lib/calculations';
 import { formatCurrency } from '@/lib/currency';
 import {
   buildFormattedTextSummary,
   downloadCompleteReportPdf,
   downloadOnePageSummaryPdf,
-  exportContributionsCsv,
   exportExpensesCsv,
   exportSettlementsCsv,
 } from '@/lib/exports';
-import { formatShortDate, getPublicAppOrigin } from '@/lib/utils';
+import { formatShortDate } from '@/lib/utils';
+import type { MemberFinancialSummary } from '@/types';
 
 export function ReportsPage() {
   const {
@@ -38,7 +44,6 @@ export function ReportsPage() {
     tripExpenses,
     tripSettlements,
     tripSharedReports,
-    tripActivityLogs,
     recordSettlement,
     deleteSettlement,
     createShareLink,
@@ -46,50 +51,35 @@ export function ReportsPage() {
     pushToast,
   } = useTripLedger();
 
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [memberFilter, setMemberFilter] = useState('all');
-  const [categoryFilter, setCategoryFilter] = useState('all');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [sharePassword, setSharePassword] = useState('');
-  const [includePhones, setIncludePhones] = useState(false);
-  const [includeScreenshots, setIncludeScreenshots] = useState(false);
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
 
-  const filteredExpenses = useMemo(() => {
-    return tripExpenses.filter((e) => {
-      const day = e.dateTime.slice(0, 10);
-      if (dateFrom && day < dateFrom) return false;
-      if (dateTo && day > dateTo) return false;
-      if (categoryFilter !== 'all' && e.categoryId !== categoryFilter) return false;
-      if (
-        memberFilter !== 'all' &&
-        !isSharedEqualExpense(e) &&
-        e.paidByMemberId !== memberFilter &&
-        !e.splits.some((s) => s.memberId === memberFilter && s.amountMinor > 0)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [tripExpenses, dateFrom, dateTo, categoryFilter, memberFilter]);
-
-  const reportSummary = useMemo(() => {
+  const summary = useMemo(() => {
     if (!activeTrip) return null;
     return calculateTripFinancials({
       trip: activeTrip,
       members: tripMembers,
       contributions: tripContributions,
-      expenses: filteredExpenses,
+      expenses: tripExpenses,
       categories: tripCategories,
       settlements: tripSettlements,
     });
-  }, [activeTrip, tripMembers, tripContributions, filteredExpenses, tripCategories, tripSettlements]);
+  }, [
+    activeTrip,
+    tripMembers,
+    tripContributions,
+    tripExpenses,
+    tripCategories,
+    tripSettlements,
+  ]);
 
-  if (!activeTrip || !reportSummary) {
+  if (!activeTrip || !summary) {
     return (
-      <Card>
+      <Card className="mx-auto max-w-md mt-6">
         <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
-          Select or create a trip to view reports and settlement summaries.
+          Select or create a trip to view settlement details.
         </CardContent>
       </Card>
     );
@@ -97,674 +87,545 @@ export function ReportsPage() {
 
   const c = activeTrip.currency;
   const isReadOnly = activeTrip.readOnly;
-  const memberMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
-  const activeShare = tripSharedReports.find((r) => !r.isRevoked);
-  const activeShareUrl = activeShare
-    ? `${getPublicAppOrigin()}/?share=${activeShare.shareToken}`
+  const memberNameMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
+
+  const refundMembers = summary.memberSummaries.filter((m) => m.refundAmountMinor > 0);
+  const payableMembers = summary.memberSummaries.filter((m) => m.additionalPayableMinor > 0);
+  const settledMembers = summary.memberSummaries.filter(
+    (m) => m.refundAmountMinor === 0 && m.additionalPayableMinor === 0
+  );
+
+  const latestActiveShare = tripSharedReports.find((r) => !r.isRevoked);
+  const activeShareUrl = latestActiveShare
+    ? `${window.location.origin}/?share=${encodeURIComponent(latestActiveShare.shareToken)}`
     : undefined;
 
-  const handleCopySummary = async () => {
-    const text = buildFormattedTextSummary(activeTrip, reportSummary, activeShareUrl);
+  async function handleMarkRefundPaid(m: MemberFinancialSummary) {
+    if (!activeTrip || m.refundAmountMinor <= 0 || isReadOnly || !isActiveTripAdmin) return;
+    setSubmittingId(m.memberId);
+    try {
+      const unreimbursedPersonal = Math.max(
+        0,
+        m.personallyPaidMinor - m.reimbursementsReceivedMinor
+      );
+      const isReimbursement = unreimbursedPersonal > 0;
+      const amount = isReimbursement
+        ? Math.min(unreimbursedPersonal, m.refundAmountMinor)
+        : m.refundAmountMinor;
+
+      await recordSettlement({
+        tripId: activeTrip.id,
+        memberId: m.memberId,
+        kind: isReimbursement ? 'reimbursement' : 'refund',
+        amountMinor: amount,
+        status: 'completed',
+        completedAt: new Date().toISOString(),
+        notes: isReimbursement
+          ? 'Personal expense reimbursed'
+          : 'Excess contribution refunded',
+      });
+      pushToast({ title: `Recorded payment for ${m.fullName}`, variant: 'success' });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Failed to record payment',
+        variant: 'error',
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  async function handleMarkDueCollected(m: MemberFinancialSummary) {
+    if (!activeTrip || m.additionalPayableMinor <= 0 || isReadOnly || !isActiveTripAdmin) return;
+    setSubmittingId(m.memberId);
+    try {
+      await recordSettlement({
+        tripId: activeTrip.id,
+        memberId: m.memberId,
+        kind: 'due_collection',
+        amountMinor: m.additionalPayableMinor,
+        status: 'completed',
+        completedAt: new Date().toISOString(),
+        notes: 'Remaining balance settled',
+      });
+      pushToast({ title: `Collected payment from ${m.fullName}`, variant: 'success' });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Failed to record payment',
+        variant: 'error',
+      });
+    } finally {
+      setSubmittingId(null);
+    }
+  }
+
+  async function handleUndoSettlement(id: string) {
+    if (!isActiveTripAdmin || isReadOnly) return;
+    try {
+      await deleteSettlement(id);
+      pushToast({ title: 'Payment removed' });
+    } catch (err) {
+      pushToast({
+        title: err instanceof Error ? err.message : 'Failed to remove payment',
+        variant: 'error',
+      });
+    }
+  }
+
+  async function handleCopySummary() {
+    if (!activeTrip || !summary) return;
+    const text = buildFormattedTextSummary(activeTrip, summary, activeShareUrl);
     await navigator.clipboard.writeText(text);
-    pushToast({ title: 'Summary copied to clipboard', variant: 'success' });
-  };
+    setMenuOpen(false);
+    pushToast({ title: 'Settlement summary copied', variant: 'success' });
+  }
 
-  const handleWhatsAppShare = () => {
-    const text = buildFormattedTextSummary(activeTrip, reportSummary, activeShareUrl);
+  function handleWhatsAppShare() {
+    if (!activeTrip || !summary) return;
+    const text = buildFormattedTextSummary(activeTrip, summary, activeShareUrl);
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
-  };
+    setMenuOpen(false);
+  }
 
-  const handleCreateShare = async (e: React.FormEvent) => {
-    e.preventDefault();
-    await createShareLink(activeTrip.id, {
-      password: sharePassword,
-      includePhoneNumbers: includePhones,
-      includeScreenshots: includeScreenshots,
-    });
-    setSharePassword('');
-    pushToast({ title: 'Read-only share link created', variant: 'success' });
-  };
+  function renderInitials(name: string) {
+    return name
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase() ?? '')
+      .join('');
+  }
 
   return (
     <div className="space-y-5">
-      {/* Header & Export Toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      {/* Header */}
+      <div className="flex items-start justify-between gap-3">
         <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight">
-            Final Trip Report & Settlement
-          </h1>
-          <p className="text-sm text-[var(--muted-foreground)]">
-            {activeTrip.name} · {activeTrip.destination} · {formatShortDate(activeTrip.startDate)} –{' '}
-            {formatShortDate(activeTrip.endDate)}
+          <h1 className="font-display text-2xl font-extrabold tracking-tight">Settlement</h1>
+          <p className="mt-0.5 text-sm text-[var(--muted-foreground)]">
+            {activeTrip.name} • {summary.totalMembers}{' '}
+            {summary.totalMembers === 1 ? 'member' : 'members'}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+
+        <div className="relative">
           <Button
-            variant="default"
+            variant="outline"
             size="sm"
-            onClick={() =>
-              downloadCompleteReportPdf(
-                activeTrip,
-                reportSummary,
-                tripMembers,
-                filteredExpenses
-              )
-            }
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-label="Export or share settlement"
           >
-            <Download className="h-3.5 w-3.5" />
-            Full PDF
+            <Download className="h-4 w-4" />
+            <span className="hidden sm:inline">Export</span>
+            <MoreVertical className="h-3.5 w-3.5 sm:hidden" />
           </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => downloadOnePageSummaryPdf(activeTrip, reportSummary)}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            1-Page PDF
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setShareOpen(true)}>
-            <Share2 className="h-3.5 w-3.5" />
-            Share Link
-          </Button>
+
+          {menuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setMenuOpen(false)}
+              />
+              <div className="absolute right-0 top-10 z-40 w-52 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-1.5 shadow-lg">
+                <button
+                  type="button"
+                  onClick={handleCopySummary}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  Copy Text Summary
+                </button>
+                <button
+                  type="button"
+                  onClick={handleWhatsAppShare}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <MessageCircle className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  Share via WhatsApp
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadOnePageSummaryPdf(activeTrip, summary);
+                    setMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  1-Page PDF Summary
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    downloadCompleteReportPdf(activeTrip, summary, tripMembers, tripExpenses);
+                    setMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <FileText className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  Full PDF Report
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportSettlementsCsv(activeTrip, summary);
+                    setMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  Settlements CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    exportExpensesCsv(activeTrip, tripExpenses, tripMembers);
+                    setMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                >
+                  <FileSpreadsheet className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                  Expenses CSV
+                </button>
+                {isActiveTripAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setShareOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-[var(--muted)] cursor-pointer"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                    Read-Only Report Link
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Quick Share & CSV Bar */}
-      <Card>
-        <CardContent className="p-4 flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => void handleCopySummary()}>
-            <Copy className="h-3.5 w-3.5" />
-            Copy Summary
-          </Button>
-          <Button size="sm" variant="outline" onClick={handleWhatsAppShare}>
-            <MessageCircle className="h-3.5 w-3.5 text-[#134E3D]" />
-            WhatsApp
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => exportExpensesCsv(activeTrip, filteredExpenses, tripMembers)}
-          >
-            Expenses CSV
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => exportContributionsCsv(activeTrip, reportSummary)}
-          >
-            Contributions CSV
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => exportSettlementsCsv(activeTrip, reportSummary)}
-          >
-            Settlements CSV
-          </Button>
-        </CardContent>
-      </Card>
-
-      {/* Filters */}
-      <Card>
-        <CardContent className="p-4 grid grid-cols-1 gap-3 sm:grid-cols-4">
+      {/* Equal Share Summary Card */}
+      <div className="rounded-2xl bg-[#124D3E] p-5 text-white shadow-sm">
+        <div className="grid grid-cols-2 gap-4">
           <div>
-            <Label htmlFor="rep-from">From Date</Label>
-            <Input
-              id="rep-from"
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-            />
+            <p className="text-xs font-medium text-white/75">Total Expenses</p>
+            <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums">
+              {formatCurrency(summary.totalExpensesMinor, c)}
+            </p>
           </div>
           <div>
-            <Label htmlFor="rep-to">To Date</Label>
-            <Input
-              id="rep-to"
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-            />
+            <p className="text-xs font-medium text-white/75">Equal Share / Person</p>
+            <p className="mt-1 font-display text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums">
+              {formatCurrency(summary.averageExpensePerPersonMinor, c)}
+            </p>
           </div>
-          <div>
-            <Label htmlFor="rep-mem">Member</Label>
-            <Select
-              id="rep-mem"
-              value={memberFilter}
-              onChange={(e) => setMemberFilter(e.target.value)}
-            >
-              <option value="all">All Members</option>
-              {tripMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.fullName}
-                </option>
-              ))}
-            </Select>
-          </div>
-          <div>
-            <Label htmlFor="rep-cat">Category</Label>
-            <Select
-              id="rep-cat"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-            >
-              <option value="all">All Categories</option>
-              {tripCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Report Summary Metrics */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">Members</p>
-            <p className="font-display text-lg font-extrabold mt-0.5">
-              {reportSummary.totalMembers}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Total Fund
-            </p>
-            <p className="font-display text-lg font-extrabold tabular-nums text-[#134E3D] dark:text-[#6EE7B7] mt-0.5">
-              {formatCurrency(reportSummary.totalCollectedFundMinor, c)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Total Expenses
-            </p>
-            <p className="font-display text-lg font-extrabold tabular-nums mt-0.5">
-              {formatCurrency(reportSummary.totalExpensesMinor, c)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Pooled Balance
-            </p>
-            <p
-              className={`font-display text-lg font-extrabold tabular-nums mt-0.5 ${
-                reportSummary.availablePooledBalanceMinor < 0 ? 'text-red-600' : ''
-              }`}
-            >
-              {formatCurrency(reportSummary.availablePooledBalanceMinor, c)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Avg / Person
-            </p>
-            <p className="font-display text-lg font-extrabold tabular-nums mt-0.5">
-              {formatCurrency(reportSummary.averageExpensePerPersonMinor, c)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3.5">
-            <p className="text-[11px] font-semibold text-[var(--muted-foreground)]">
-              Pending Reimb.
-            </p>
-            <p
-              className={`font-display text-lg font-extrabold tabular-nums mt-0.5 ${
-                reportSummary.pendingReimbursementsMinor > 0 ? 'text-red-600' : ''
-              }`}
-            >
-              {formatCurrency(reportSummary.pendingReimbursementsMinor, c)}
-            </p>
-          </CardContent>
-        </Card>
+        </div>
+        <p className="mt-3 border-t border-white/15 pt-3 text-xs text-white/75">
+          Money collected: {formatCurrency(summary.totalCollectedFundMinor, c)} • Shared
+          expenses split equally across all {summary.totalMembers} current{' '}
+          {summary.totalMembers === 1 ? 'member' : 'members'}.
+        </p>
       </div>
 
-      {/* Member Settlement Summary */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Member Settlement Statement</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {/* Mobile Settlement Cards (Zero horizontal scroll) */}
-          <div className="space-y-3 md:hidden">
-            {reportSummary.memberSummaries.map((m) => {
-              const settledOut = m.refundsReceivedMinor + m.reimbursementsReceivedMinor;
-              return (
-                <div
-                  key={m.memberId}
-                  className="rounded-2xl border border-[var(--border)] p-3.5 space-y-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-display text-sm font-bold">{m.fullName}</p>
-                      <Badge
-                        variant={
-                          m.settlementStatus === 'Settled'
-                            ? 'default'
-                            : m.settlementStatus === 'Payment Due'
-                              ? 'danger'
-                              : 'info'
-                        }
-                        className="mt-1"
-                      >
-                        {m.settlementStatus}
-                      </Badge>
-                    </div>
-                    <div className="text-right">
-                      <p
-                        className={`font-display text-sm font-extrabold tabular-nums ${
-                          m.additionalPayableMinor > 0
-                            ? 'text-red-600 dark:text-red-400'
-                            : m.refundAmountMinor > 0
-                              ? 'text-[#134E3D] dark:text-[#6EE7B7]'
-                              : ''
-                        }`}
-                      >
-                        {m.refundAmountMinor > 0
-                          ? `Refund ${formatCurrency(m.refundAmountMinor, c)}`
-                          : m.additionalPayableMinor > 0
-                            ? `Pay ${formatCurrency(m.additionalPayableMinor, c)}`
-                            : formatCurrency(0, c)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 rounded-xl bg-[var(--muted)]/60 p-2.5 text-xs">
-                    <div>
-                      <span className="text-[var(--muted-foreground)]">Contributed: </span>
-                      <strong className="tabular-nums">{formatCurrency(m.totalContributedMinor, c)}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[var(--muted-foreground)]">Personal: </span>
-                      <strong className="tabular-nums">{formatCurrency(m.personallyPaidMinor, c)}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[var(--muted-foreground)]">Share: </span>
-                      <strong className="tabular-nums">{formatCurrency(m.allocatedExpenseShareMinor, c)}</strong>
-                    </div>
-                    <div>
-                      <span className="text-[var(--muted-foreground)]">Settled: </span>
-                      <strong className="tabular-nums">{formatCurrency(settledOut, c)}</strong>
-                    </div>
-                  </div>
-                  {!isReadOnly && isActiveTripAdmin && m.refundAmountMinor > 0 && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="w-full"
-                      onClick={() => {
-                        const unreimbursed = Math.max(
-                          0,
-                          m.personallyPaidMinor - m.reimbursementsReceivedMinor
-                        );
-                        const kind = unreimbursed > 0 ? 'reimbursement' : 'refund';
-                        const amt =
-                          kind === 'reimbursement'
-                            ? Math.min(unreimbursed, m.refundAmountMinor)
-                            : m.refundAmountMinor;
-                        recordSettlement({
-                          tripId: activeTrip.id,
-                          memberId: m.memberId,
-                          kind,
-                          amountMinor: amt,
-                          status: 'completed',
-                          completedAt: new Date().toISOString(),
-                        });
-                      }}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Paid
-                    </Button>
-                  )}
-                  {!isReadOnly && isActiveTripAdmin && m.additionalPayableMinor > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="w-full"
-                      onClick={() =>
-                        recordSettlement({
-                          tripId: activeTrip.id,
-                          memberId: m.memberId,
-                          kind: 'due_collection',
-                          amountMinor: m.additionalPayableMinor,
-                          status: 'completed',
-                          completedAt: new Date().toISOString(),
-                        })
-                      }
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Collected
-                    </Button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+      {tripMembers.length === 0 ? (
+        <Card>
+          <CardContent className="p-8 text-center text-sm text-[var(--muted-foreground)]">
+            Add members to calculate equal expense shares and settlements.
+          </CardContent>
+        </Card>
+      ) : (
+        <div className="space-y-5">
+          {/* Gets Money Back */}
+          {refundMembers.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
+                Gets Money Back ({refundMembers.length})
+              </h2>
+              <div className="space-y-2">
+                {refundMembers.map((m) => (
+                  <Card key={m.memberId}>
+                    <CardContent className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#E3F1EB] text-xs font-bold text-[#124D3E]">
+                          {renderInitials(m.fullName)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">{m.fullName}</p>
+                          <p className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                            Paid{' '}
+                            {formatCurrency(
+                              m.totalContributedMinor + m.personallyPaidMinor,
+                              c
+                            )}{' '}
+                            • Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
+                          </p>
+                        </div>
+                      </div>
 
-          {/* Desktop Table */}
-          <div className="hidden md:block overflow-x-auto">
-            <table className="w-full text-left text-xs sm:text-sm border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border)] text-[var(--muted-foreground)]">
-                  <th className="py-2.5 pr-3 font-semibold">Member</th>
-                  <th className="py-2.5 px-2 text-right font-semibold">Contributed</th>
-                  <th className="py-2.5 px-2 text-right font-semibold">Personal Paid</th>
-                  <th className="py-2.5 px-2 text-right font-semibold">Expense Share</th>
-                  <th className="py-2.5 px-2 text-right font-semibold">Settled</th>
-                  <th className="py-2.5 px-2 text-right font-semibold">Net Position</th>
-                  <th className="py-2.5 pl-2 text-right font-semibold">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border)]">
-                {reportSummary.memberSummaries.map((m) => {
-                  const settledOut = m.refundsReceivedMinor + m.reimbursementsReceivedMinor;
-                  return (
-                    <tr key={m.memberId}>
-                      <td className="py-3 pr-3 font-semibold">
-                        <div>{m.fullName}</div>
-                        <Badge
-                          variant={
-                            m.settlementStatus === 'Settled'
-                              ? 'default'
-                              : m.settlementStatus === 'Payment Due'
-                                ? 'danger'
-                                : 'info'
-                          }
-                          className="mt-1"
-                        >
-                          {m.settlementStatus}
-                        </Badge>
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums">
-                        {formatCurrency(m.totalContributedMinor, c)}
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums">
-                        {formatCurrency(m.personallyPaidMinor, c)}
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums">
-                        {formatCurrency(m.allocatedExpenseShareMinor, c)}
-                      </td>
-                      <td className="py-3 px-2 text-right tabular-nums">
-                        {formatCurrency(settledOut, c)}
-                      </td>
-                      <td
-                        className={`py-3 px-2 text-right font-bold tabular-nums ${
-                          m.additionalPayableMinor > 0
-                            ? 'text-red-600 dark:text-red-400'
-                            : m.refundAmountMinor > 0
-                              ? 'text-[#134E3D] dark:text-[#6EE7B7]'
-                              : ''
-                        }`}
-                      >
-                        {m.refundAmountMinor > 0
-                          ? `Refund ${formatCurrency(m.refundAmountMinor, c)}`
-                          : m.additionalPayableMinor > 0
-                            ? `Pay ${formatCurrency(m.additionalPayableMinor, c)}`
-                            : formatCurrency(0, c)}
-                      </td>
-                      <td className="py-3 pl-2 text-right">
-                        {!isReadOnly && isActiveTripAdmin && m.refundAmountMinor > 0 && (
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <p className="text-sm font-extrabold text-[#124D3E] dark:text-[#6EE7B7] tabular-nums">
+                            +{formatCurrency(m.refundAmountMinor, c)}
+                          </p>
+                          <p className="text-[11px] text-[var(--muted-foreground)]">
+                            Gets back
+                          </p>
+                        </div>
+                        {isActiveTripAdmin && !isReadOnly && (
                           <Button
                             size="sm"
                             variant="secondary"
-                            onClick={() => {
-                              const unreimbursed = Math.max(
-                                0,
-                                m.personallyPaidMinor - m.reimbursementsReceivedMinor
-                              );
-                              const kind =
-                                unreimbursed > 0 ? 'reimbursement' : 'refund';
-                              const amt =
-                                kind === 'reimbursement'
-                                  ? Math.min(unreimbursed, m.refundAmountMinor)
-                                  : m.refundAmountMinor;
-                              recordSettlement({
-                                tripId: activeTrip.id,
-                                memberId: m.memberId,
-                                kind,
-                                amountMinor: amt,
-                                status: 'completed',
-                                completedAt: new Date().toISOString(),
-                              });
-                            }}
+                            disabled={submittingId === m.memberId}
+                            onClick={() => handleMarkRefundPaid(m)}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
                             Mark Paid
                           </Button>
                         )}
-                        {!isReadOnly && isActiveTripAdmin && m.additionalPayableMinor > 0 && (
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {/* Needs to Pay */}
+          {payableMembers.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
+                Needs to Pay ({payableMembers.length})
+              </h2>
+              <div className="space-y-2">
+                {payableMembers.map((m) => (
+                  <Card key={m.memberId}>
+                    <CardContent className="flex items-center justify-between gap-3 p-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-950/60 text-xs font-bold text-amber-800 dark:text-amber-200">
+                          {renderInitials(m.fullName)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">{m.fullName}</p>
+                          <p className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                            Paid{' '}
+                            {formatCurrency(
+                              m.totalContributedMinor + m.personallyPaidMinor,
+                              c
+                            )}{' '}
+                            • Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2.5 shrink-0">
+                        <div className="text-right">
+                          <p className="text-sm font-extrabold text-amber-700 dark:text-amber-300 tabular-nums">
+                            {formatCurrency(m.additionalPayableMinor, c)}
+                          </p>
+                          <p className="text-[11px] text-[var(--muted-foreground)]">
+                            To pay
+                          </p>
+                        </div>
+                        {isActiveTripAdmin && !isReadOnly && (
                           <Button
                             size="sm"
-                            variant="outline"
-                            onClick={() =>
-                              recordSettlement({
-                                tripId: activeTrip.id,
-                                memberId: m.memberId,
-                                kind: 'due_collection',
-                                amountMinor: m.additionalPayableMinor,
-                                status: 'completed',
-                                completedAt: new Date().toISOString(),
-                              })
-                            }
+                            disabled={submittingId === m.memberId}
+                            onClick={() => handleMarkDueCollected(m)}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
                             Mark Collected
                           </Button>
                         )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {tripSettlements.length > 0 && (
-            <div className="pt-3 border-t border-[var(--border)] space-y-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
-                Recorded Settlements ({tripSettlements.length})
-              </p>
-              {tripSettlements.map((st) => (
-                <div
-                  key={st.id}
-                  className="flex items-center justify-between gap-2 rounded-xl bg-[var(--muted)]/60 px-3 py-2 text-xs"
-                >
-                  <span>
-                    <strong>{memberMap.get(st.memberId) ?? 'Member'}</strong> ·{' '}
-                    {st.kind.replace('_', ' ')} ·{' '}
-                    <strong className="tabular-nums">
-                      {formatCurrency(st.amountMinor, c)}
-                    </strong>
-                  </span>
-                  {!isReadOnly && isActiveTripAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => deleteSettlement(st.id)}
-                      className="text-red-600 hover:underline cursor-pointer"
-                    >
-                      Undo
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Complete Expense Breakdown Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Complete Expense List ({filteredExpenses.length})</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {filteredExpenses.length === 0 ? (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              No expenses match the selected filters.
-            </p>
-          ) : (
-            <div className="divide-y divide-[var(--border)]">
-              {filteredExpenses.map((e) => (
-                <div
-                  key={e.id}
-                  className="flex items-center justify-between gap-3 py-2.5 text-xs sm:text-sm"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold truncate">{e.title}</p>
-                    <p className="text-xs text-[var(--muted-foreground)]">
-                      {formatShortDate(e.dateTime.slice(0, 10))} · {e.categoryName} ·{' '}
-                      {e.paymentSource === 'pooled_fund'
-                        ? 'Trip Fund'
-                        : `Personal (${memberMap.get(e.paidByMemberId ?? '') ?? 'Member'})`}
-                    </p>
-                  </div>
-                  <span className="font-bold tabular-nums shrink-0">
-                    {formatCurrency(e.amountMinor, c)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Activity History */}
-      {tripActivityLogs.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Trip Activity History</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {tripActivityLogs.slice(0, 10).map((log) => (
-              <div
-                key={log.id}
-                className="flex items-center justify-between gap-3 text-xs py-1.5 border-b border-[var(--border)] last:border-0"
-              >
-                <span className="font-medium">{log.summary}</span>
-                <span className="shrink-0 text-[var(--muted-foreground)]">
-                  {formatShortDate(log.createdAt)}
-                </span>
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
               </div>
-            ))}
-          </CardContent>
-        </Card>
+            </section>
+          )}
+
+          {/* Settled Members */}
+          {settledMembers.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
+                Settled ({settledMembers.length})
+              </h2>
+              <Card>
+                <CardContent className="divide-y divide-[var(--border)] p-0">
+                  {settledMembers.map((m) => (
+                    <div
+                      key={m.memberId}
+                      className="flex items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--muted)] text-xs font-bold text-[var(--foreground)]">
+                          {renderInitials(m.fullName)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">{m.fullName}</p>
+                          <p className="text-xs text-[var(--muted-foreground)] tabular-nums">
+                            Share {formatCurrency(m.allocatedExpenseShareMinor, c)}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F1EB] px-2.5 py-1 text-xs font-semibold text-[#124D3E]">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Settled
+                      </span>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            </section>
+          )}
+
+          {/* Completed Payments */}
+          {tripSettlements.length > 0 && (
+            <section className="space-y-2.5">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)] px-1">
+                Completed Payments ({tripSettlements.length})
+              </h2>
+              <Card>
+                <CardContent className="divide-y divide-[var(--border)] p-0">
+                  {tripSettlements.map((st) => {
+                    const kindLabel =
+                      st.kind === 'due_collection'
+                        ? 'Collected'
+                        : st.kind === 'reimbursement'
+                          ? 'Reimbursed'
+                          : 'Refunded';
+                    return (
+                      <div
+                        key={st.id}
+                        className="flex items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">
+                            {memberNameMap.get(st.memberId) ?? 'Member'}
+                          </p>
+                          <p className="text-xs text-[var(--muted-foreground)]">
+                            {kindLabel} • {formatShortDate(st.completedAt || st.createdAt)}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-sm font-bold tabular-nums">
+                            {formatCurrency(st.amountMinor, c)}
+                          </span>
+                          {isActiveTripAdmin && !isReadOnly && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => handleUndoSettlement(st.id)}
+                              aria-label="Undo settlement payment"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" />
+                              Undo
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </CardContent>
+              </Card>
+            </section>
+          )}
+        </div>
       )}
 
-      {/* Share Report Modal */}
+      {/* Read-Only Shared Report Modal */}
       <Dialog open={shareOpen} onOpenChange={setShareOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Share Read-Only Trip Report</DialogTitle>
+            <DialogTitle>Share Read-Only Report</DialogTitle>
             <DialogDescription>
-              Members can view the live financial report without creating an account.
-              Phone numbers and screenshots are hidden by default.
+              Anyone with this link can view a read-only settlement summary for{' '}
+              {activeTrip.name}.
             </DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={(e) => void handleCreateShare(e)} className="space-y-4">
-            <div>
-              <Label htmlFor="share-pw">Optional Password Protection</Label>
-              <div className="relative">
-                <Lock className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
-                <Input
-                  id="share-pw"
-                  type="password"
-                  placeholder="Leave blank for open read-only link"
-                  value={sharePassword}
-                  onChange={(e) => setSharePassword(e.target.value)}
-                  className="pl-10"
-                />
-              </div>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold text-[var(--foreground)]">
+                Optional Passcode
+              </label>
+              <input
+                type="text"
+                value={sharePassword}
+                onChange={(e) => setSharePassword(e.target.value)}
+                placeholder="Leave blank for open read-only access"
+                className="h-11 w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 text-sm outline-none focus:border-[#124D3E]"
+              />
             </div>
 
-            <div className="space-y-2 text-xs">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includePhones}
-                  onChange={(e) => setIncludePhones(e.target.checked)}
-                />
-                <span>Include member phone numbers (hidden by default)</span>
-              </label>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeScreenshots}
-                  onChange={(e) => setIncludeScreenshots(e.target.checked)}
-                />
-                <span>Include expense receipts (hidden by default)</span>
-              </label>
-            </div>
-
-            <Button type="submit" className="w-full">
+            <Button
+              className="w-full"
+              onClick={async () => {
+                try {
+                  await createShareLink(activeTrip.id, {
+                    password: sharePassword || undefined,
+                    includePhoneNumbers: false,
+                    includeScreenshots: false,
+                  });
+                  setSharePassword('');
+                  pushToast({ title: 'Read-only report link created', variant: 'success' });
+                } catch (err) {
+                  pushToast({
+                    title: err instanceof Error ? err.message : 'Failed to create link',
+                    variant: 'error',
+                  });
+                }
+              }}
+            >
               <Link2 className="h-4 w-4" />
-              Generate New Share Link
+              Create Report Link
             </Button>
-          </form>
 
-          {tripSharedReports.length > 0 && (
-            <div className="mt-4 border-t border-[var(--border)] pt-3 space-y-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--muted-foreground)]">
-                Generated Links
-              </p>
-              {tripSharedReports.map((sr) => {
-                const url = `${window.location.origin}/?share=${sr.shareToken}`;
-                return (
-                  <div
-                    key={sr.id}
-                    className="rounded-xl border border-[var(--border)] p-3 text-xs space-y-2"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono truncate">{url}</span>
-                      {sr.isRevoked ? (
-                        <Badge variant="danger">Revoked</Badge>
-                      ) : (
-                        <Badge variant="default">Active</Badge>
-                      )}
-                    </div>
-                    {!sr.isRevoked && (
-                      <div className="flex items-center gap-2">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(url);
-                            pushToast({ title: 'Link copied', variant: 'success' });
-                          }}
-                        >
-                          <Copy className="h-3 w-3" />
-                          Copy
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => window.open(url, '_blank')}
-                        >
-                          Preview
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="destructiveOutline"
-                          onClick={() => revokeShareLink(sr.id)}
-                        >
-                          <ShieldOff className="h-3 w-3" />
-                          Revoke
-                        </Button>
+            {tripSharedReports.filter((r) => !r.isRevoked).length > 0 && (
+              <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                <p className="text-xs font-semibold text-[var(--muted-foreground)]">
+                  Active Report Links
+                </p>
+                {tripSharedReports
+                  .filter((r) => !r.isRevoked)
+                  .map((r) => {
+                    const url = `${window.location.origin}/?share=${encodeURIComponent(
+                      r.shareToken
+                    )}`;
+                    return (
+                      <div
+                        key={r.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] p-2.5 text-xs"
+                      >
+                        <span className="truncate font-mono text-[11px]">{url}</span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(url);
+                              pushToast({ title: 'Report link copied', variant: 'success' });
+                            }}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={async () => {
+                              await revokeShareLink(r.id);
+                              pushToast({ title: 'Report link revoked' });
+                            }}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                          </Button>
+                        </div>
                       </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                    );
+                  })}
+              </div>
+            )}
+          </div>
         </DialogContent>
       </Dialog>
     </div>

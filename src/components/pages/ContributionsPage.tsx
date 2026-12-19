@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Check,
   MoreVertical,
+  Share2,
   Trash2,
   UserPlus,
   Users,
@@ -18,6 +19,7 @@ import type { Member, MemberPayMode } from '@/types';
 interface ContributionsPageProps {
   onAddMember: () => void;
   onEditMember: (member: Member) => void;
+  onShareTrip?: () => void;
 }
 
 function memberFundMajorDigits(member: Member, decimals: number): string {
@@ -30,9 +32,11 @@ function memberFundMajorDigits(member: Member, decimals: number): string {
 export function ContributionsPage({
   onAddMember,
   onEditMember,
+  onShareTrip,
 }: ContributionsPageProps) {
   const {
     activeTrip,
+    activeSummary,
     isActiveTripAdmin,
     tripMembers,
     tripContributions,
@@ -118,6 +122,9 @@ export function ContributionsPage({
 
   const isReadOnly = activeTrip.readOnly || !isActiveTripAdmin;
   const symbol = currencyCfg.symbol.trim();
+  const shareByMemberId = new Map(
+    (activeSummary?.memberSummaries ?? []).map((ms) => [ms.memberId, ms.allocatedExpenseShareMinor])
+  );
 
   const flashSaved = () => {
     setErrorMsg(null);
@@ -187,15 +194,12 @@ export function ContributionsPage({
 
   return (
     <div className="space-y-4 max-w-2xl">
-      {/* Header + Saved Indicator */}
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="font-display text-2xl font-extrabold tracking-tight">
-          Contributions
-        </h1>
-
-        <div className="min-h-[28px] flex items-center">
+      {/* Header + Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <h1 className="font-display text-2xl font-extrabold tracking-tight">Members</h1>
           {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-[#DCEFE5] px-2.5 py-1 text-xs font-semibold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F1EB] px-2.5 py-0.5 text-xs font-semibold text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]">
               <Check className="h-3.5 w-3.5" />
               Saved
             </span>
@@ -212,24 +216,41 @@ export function ContributionsPage({
             </span>
           )}
         </div>
+
+        {isActiveTripAdmin && (
+          <div className="flex items-center gap-2">
+            {onShareTrip && (
+              <Button type="button" variant="outline" size="sm" onClick={onShareTrip}>
+                <Share2 className="h-3.5 w-3.5 text-[#124D3E] dark:text-[#6EE7B7]" />
+                Invite
+              </Button>
+            )}
+            {!isReadOnly && (
+              <Button type="button" variant="default" size="sm" onClick={onAddMember}>
+                <UserPlus className="h-3.5 w-3.5" />
+                Add Member
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Total Fund Box */}
-      <Card className="border-[#134E3D]/15 bg-[#134E3D] text-white dark:bg-[#132922]">
+      {/* Total Fund & Share Summary */}
+      <Card className="border-[#124D3E]/15 bg-[#124D3E] text-white dark:bg-[#132922]">
         <CardContent className="p-4 sm:p-5 flex items-center justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#DCEFE5]">
-              Total fund
-            </p>
+            <p className="text-xs font-medium text-white/75">Money Collected</p>
             <p className="font-display text-2xl sm:text-3xl font-extrabold tabular-nums mt-0.5">
               {formatCurrency(totalFundMinor, currencyCode)}
             </p>
           </div>
-          <div className="text-right text-xs text-[#DCEFE5]">
+          <div className="text-right text-xs text-[#E3F1EB]">
             <p className="font-semibold">
               {tripMembers.length} {tripMembers.length === 1 ? 'member' : 'members'}
             </p>
-            <p className="opacity-85">Auto-saves as you type</p>
+            <p className="opacity-85">
+              Share {formatCurrency(activeSummary?.averageExpensePerPersonMinor ?? 0, currencyCode)}/person
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -340,42 +361,39 @@ export function ContributionsPage({
                       </span>
                     </button>
 
-                    <div className="min-w-0 flex-1 sm:flex sm:items-center sm:gap-2">
+                    <div className="min-w-0 flex-1 space-y-0.5">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <button
                           type="button"
                           disabled={isReadOnly}
                           onClick={() => onEditMember(member)}
-                          className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#134E3D] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
+                          className="block max-w-full truncate text-left text-sm font-semibold hover:text-[#124D3E] dark:hover:text-[#BCE3D1] disabled:hover:text-inherit cursor-pointer disabled:cursor-default"
                         >
                           {member.fullName}
                         </button>
-                        <span className="shrink-0 rounded-full bg-[var(--muted)] px-2 py-0.5 text-[10px] font-bold text-[var(--muted-foreground)]">
-                          {member.role === 'admin' || member.userId === activeTrip.organizerId
-                            ? 'Admin'
-                            : 'Member'}
-                        </span>
+                        {(member.role === 'admin' || member.userId === activeTrip.organizerId) && (
+                          <span className="shrink-0 rounded-full bg-[#E3F1EB] px-2 py-0.5 text-[10px] font-bold text-[#124D3E] dark:bg-[#193229] dark:text-[#BCE3D1]">
+                            Admin
+                          </span>
+                        )}
                       </div>
-
-                      <button
-                        type="button"
-                        disabled={isReadOnly}
-                        onClick={() => handleTogglePayMode(member)}
-                        aria-label={`Payment method for ${member.fullName}: ${
-                          payMode === 'gpay' ? 'GPay' : 'Cash'
-                        }. Tap to switch.`}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center -my-2 text-left cursor-pointer disabled:cursor-default"
-                      >
-                        <span
-                          className={
-                            payMode === 'gpay'
-                              ? 'inline-flex items-center rounded-full bg-[#DCEFE5] px-2.5 py-0.5 text-[11px] font-semibold text-[#134E3D] dark:bg-[#193229] dark:text-[#BCE3D1]'
-                              : 'inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--muted)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--foreground)]'
-                          }
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
+                        <span className="tabular-nums">
+                          Share {formatCurrency(shareByMemberId.get(member.id) ?? 0, currencyCode)}
+                        </span>
+                        <span>·</span>
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => handleTogglePayMode(member)}
+                          aria-label={`Payment method for ${member.fullName}: ${
+                            payMode === 'gpay' ? 'GPay' : 'Cash'
+                          }. Tap to switch.`}
+                          className="font-semibold hover:text-[var(--foreground)] cursor-pointer disabled:cursor-default"
                         >
                           {payMode === 'gpay' ? 'GPay' : 'Cash'}
-                        </span>
-                      </button>
+                        </button>
+                      </div>
                     </div>
                   </div>
 
