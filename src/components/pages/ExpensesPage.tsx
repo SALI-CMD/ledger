@@ -1,6 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  Copy,
   Edit3,
   Paperclip,
   Plus,
@@ -12,10 +11,15 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { CategoryIcon } from '@/components/ui/category-icon';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Input, Select } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
-import { isSharedEqualExpense } from '@/lib/calculations';
 import { formatCurrency } from '@/lib/currency';
 import { formatDateTime, formatShortDate } from '@/lib/utils';
 import type { Expense } from '@/types';
@@ -32,7 +36,6 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
     tripCategories,
     tripExpenses,
     tripMembers,
-    duplicateExpense,
     deleteExpense,
   } = useTripLedger();
 
@@ -40,7 +43,21 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | 'pooled_fund' | 'personal'>('all');
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
+  const [actionExpense, setActionExpense] = useState<Expense | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Expense | null>(null);
+
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pressOriginRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressOriginRef.current = null;
+  };
+
+  useEffect(() => clearLongPress, []);
 
   if (!activeTrip) {
     return (
@@ -178,94 +195,88 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                         tripMembers.find((m) => m.userId === exp.createdByUserId)?.fullName) ||
                       'Member';
                     const payer = resolvedPayer.trim().split(/\s+/)[0] || 'Member';
+                    const canManage = !isReadOnly && canEditExpense(exp);
                     return (
-                    <div
-                      key={exp.id}
-                      className="rounded-2xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                        <div className="flex items-start gap-3.5 min-w-0">
-                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5E5E5] bg-white text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white mt-0.5">
+                      <div
+                        key={exp.id}
+                        role={canManage ? 'button' : undefined}
+                        tabIndex={canManage ? 0 : undefined}
+                        onPointerDown={(e) => {
+                          if (!canManage || e.button === 2) return;
+                          clearLongPress();
+                          pressOriginRef.current = { x: e.clientX, y: e.clientY };
+                          longPressTimerRef.current = setTimeout(() => {
+                            clearLongPress();
+                            setActionExpense(exp);
+                          }, 480);
+                        }}
+                        onPointerMove={(e) => {
+                          if (!pressOriginRef.current) return;
+                          const dx = Math.abs(e.clientX - pressOriginRef.current.x);
+                          const dy = Math.abs(e.clientY - pressOriginRef.current.y);
+                          if (dx > 10 || dy > 10) {
+                            clearLongPress();
+                          }
+                        }}
+                        onPointerUp={clearLongPress}
+                        onPointerCancel={clearLongPress}
+                        onContextMenu={(e) => {
+                          if (!canManage) return;
+                          e.preventDefault();
+                          clearLongPress();
+                          setActionExpense(exp);
+                        }}
+                        onKeyDown={(e) => {
+                          if (!canManage) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActionExpense(exp);
+                          }
+                        }}
+                        style={{ WebkitTouchCallout: 'none' }}
+                        className={`rounded-2xl bg-[#F3F3F3] dark:bg-[#1A1A1A] p-4 flex items-center justify-between gap-3 select-none transition-smooth ${
+                          canManage ? 'active:scale-[0.99] cursor-pointer' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-3.5 min-w-0">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#E5E5E5] bg-white text-[#111111] dark:border-[#2E2E2E] dark:bg-[#292929] dark:text-white">
                             <CategoryIcon categoryName={exp.categoryName} className="h-4 w-4" />
                           </div>
                           <div className="space-y-0.5 min-w-0">
                             <h3 className="font-display text-base font-bold truncate">
                               {exp.title}
                             </h3>
-                            <p className="text-xs font-medium text-[var(--muted-foreground)]">
+                            <p className="text-xs font-medium text-[var(--muted-foreground)] truncate">
                               Paid by {payer}
-                              {exp.paymentSource === 'personal' ? ' (Personal)' : ''} · {exp.categoryName}
                             </p>
-                            <p className="text-xs text-[var(--muted-foreground)]">
-                              {formatDateTime(exp.dateTime)} · Split:{' '}
-                              {exp.splitType.replace('_', ' ')} (
-                              {isSharedEqualExpense(exp) ? tripMembers.length : exp.splits.length}{' '}
-                              members)
+                            <p className="text-xs text-[var(--muted-foreground)] truncate">
+                              {formatDateTime(exp.dateTime)}
                             </p>
-                            {exp.notes && (
-                              <p className="text-xs text-[var(--muted-foreground)]">
-                                {exp.notes}
-                              </p>
-                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                          <div className="text-left sm:text-right">
-                            <p className="font-display text-lg font-extrabold tabular-nums">
-                              {formatCurrency(exp.amountMinor, c)}
-                            </p>
-                            {exp.receiptUrl && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPreviewImage({ title: exp.title, url: exp.receiptUrl! })
-                                }
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#111111] hover:underline dark:text-white cursor-pointer"
-                              >
-                                <Paperclip className="h-3 w-3" />
-                                View Receipt
-                              </button>
-                            )}
-                          </div>
-
-                          {!isReadOnly && (
-                            <div className="flex items-center gap-1">
-                              {canEditExpense(exp) && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => onEditExpense(exp)}
-                                  title="Edit expense"
-                                  className="min-h-[40px] min-w-[40px]"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => duplicateExpense(exp.id)}
-                                title="Duplicate expense"
-                                className="min-h-[40px] min-w-[40px]"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </Button>
-                              {canEditExpense(exp) && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  className="text-red-600 min-h-[40px] min-w-[40px]"
-                                  onClick={() => setConfirmDelete(exp)}
-                                  title="Delete expense"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                            </div>
+                        <div className="text-right shrink-0">
+                          <p className="font-display text-lg font-extrabold tabular-nums">
+                            {formatCurrency(exp.amountMinor, c)}
+                          </p>
+                          {exp.receiptUrl && (
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewImage({ title: exp.title, url: exp.receiptUrl! });
+                              }}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#111111] hover:underline dark:text-white cursor-pointer"
+                            >
+                              <Paperclip className="h-3 w-3" />
+                              View Receipt
+                            </button>
                           )}
                         </div>
-                    </div>
-                  );})}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
@@ -285,6 +296,54 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
               className="w-full max-h-[70vh] rounded-xl object-contain"
             />
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Long-Press Expense Options */}
+      <Dialog
+        open={Boolean(actionExpense)}
+        onOpenChange={(o) => !o && setActionExpense(null)}
+      >
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="truncate">{actionExpense?.title}</DialogTitle>
+            {actionExpense && (
+              <DialogDescription>
+                {formatCurrency(actionExpense.amountMinor, c)} ·{' '}
+                {formatDateTime(actionExpense.dateTime)}
+              </DialogDescription>
+            )}
+          </DialogHeader>
+          <div className="space-y-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="lg"
+              className="w-full justify-start rounded-2xl"
+              onClick={() => {
+                const target = actionExpense;
+                setActionExpense(null);
+                if (target) onEditExpense(target);
+              }}
+            >
+              <Edit3 className="h-4 w-4" />
+              Edit Expense
+            </Button>
+            <Button
+              type="button"
+              variant="destructiveOutline"
+              size="lg"
+              className="w-full justify-start rounded-2xl"
+              onClick={() => {
+                const target = actionExpense;
+                setActionExpense(null);
+                if (target) setConfirmDelete(target);
+              }}
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete Expense
+            </Button>
+          </div>
         </DialogContent>
       </Dialog>
 
