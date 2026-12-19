@@ -179,7 +179,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
             }
           >
             <option value="all">All Payment Sources</option>
-            <option value="pooled_fund">Paid from Trip Fund</option>
+            <option value="pooled_fund">Shared Trip Expenses</option>
             <option value="personal">Paid Personally (Reimbursable)</option>
           </Select>
         </div>
@@ -256,9 +256,13 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                 <div className="space-y-2.5">
                   {items.map((exp) => {
                     const catColor = getCategoryMeta(exp.categoryName).color;
-                    const payer = exp.paidByMemberId
-                      ? memberMap.get(exp.paidByMemberId)?.split(' ')[0] ?? 'Member'
-                      : 'Pool';
+                    const resolvedPayer =
+                      (exp.paidByMemberId && memberMap.get(exp.paidByMemberId)) ||
+                      exp.createdByName ||
+                      (exp.createdByUserId &&
+                        tripMembers.find((m) => m.userId === exp.createdByUserId)?.fullName) ||
+                      'Member';
+                    const payer = resolvedPayer.trim().split(/\s+/)[0] || 'Member';
                     return (
                     <Card key={exp.id}>
                       <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -281,16 +285,15 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
                                 </Badge>
                               ) : (
                                 <Badge variant="neutral">
-                                  {exp.paidByMemberId ? `Paid by ${payer} · Pool` : 'Trip Pool'}
+                                  Paid by {payer}
                                 </Badge>
                               )}
                             </div>
                             <p className="text-xs text-[var(--muted-foreground)]">
-                              {formatDateTime(exp.dateTime)} · {exp.paymentMethod} · Split:{' '}
+                              {formatDateTime(exp.dateTime)} · Split:{' '}
                               {exp.splitType.replace('_', ' ')} (
                               {isSharedEqualExpense(exp) ? tripMembers.length : exp.splits.length}{' '}
                               members)
-                              {exp.createdByName ? ` · Added by ${exp.createdByName}` : ''}
                             </p>
                             {exp.notes && (
                               <p className="text-xs text-[var(--muted-foreground)]">

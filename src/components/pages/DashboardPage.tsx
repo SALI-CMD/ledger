@@ -71,6 +71,9 @@ export function DashboardPage({
   const c = activeTrip.currency;
   const isReadOnly = activeTrip.readOnly;
   const memberNameMap = new Map(tripMembers.map((m) => [m.id, m.fullName]));
+  const memberByUserIdMap = new Map(
+    tripMembers.filter((m) => m.userId).map((m) => [m.userId!, m.fullName])
+  );
   const expenseMap = new Map(tripExpenses.map((e) => [e.id, e]));
   const organizerFirstName = user?.fullName?.split(' ')[0] || 'Organizer';
 
@@ -87,17 +90,18 @@ export function DashboardPage({
 
   const recentTransactions = tripExpenses
     .map((e) => {
-      const payerName = e.paidByMemberId
-        ? memberNameMap.get(e.paidByMemberId)?.split(' ')[0] ?? 'Member'
-        : organizerFirstName;
+      const resolvedPayer =
+        (e.paidByMemberId && memberNameMap.get(e.paidByMemberId)) ||
+        e.createdByName ||
+        (e.createdByUserId && memberByUserIdMap.get(e.createdByUserId)) ||
+        (e.createdByUserId && user?.id === e.createdByUserId ? user.fullName : undefined) ||
+        organizerFirstName;
+      const payerName = resolvedPayer.trim().split(/\s+/)[0] || organizerFirstName;
       return {
         id: e.id,
         title: e.title,
         categoryName: e.categoryName,
-        payerText:
-          e.paymentSource === 'personal'
-            ? `Paid by ${payerName}`
-            : 'Paid from Trip Fund',
+        payerText: `Paid by ${payerName}`,
         hasReceipt: Boolean(e.receiptUrl),
         amountMinor: e.amountMinor,
         date: e.dateTime,
