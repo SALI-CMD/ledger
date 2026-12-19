@@ -134,7 +134,8 @@ interface TripLedgerContextValue {
   previewTripInvitation: (tokenOrCode: string) => Promise<InvitationPreview>;
   acceptTripInvitation: (
     tokenOrCode: string,
-    linkMemberId?: string
+    linkMemberId?: string,
+    memberName?: string
   ) => Promise<{ ok: boolean; tripId?: string; status?: string; error?: string }>;
   createOrGetTripInvitation: (tripId: string) => TripInvitation | null;
   regenerateTripInvitation: (tripId: string) => TripInvitation | null;
@@ -3068,7 +3069,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const acceptTripInvitation = useCallback(
     async (
       rawInput: string,
-      linkMemberId?: string
+      linkMemberId?: string,
+      memberName?: string
     ): Promise<{ ok: boolean; tripId?: string; status?: string; error?: string }> => {
       if (!user || sessionKind !== 'authenticated') {
         return { ok: false, error: 'Please sign in first to join this trip.' };
@@ -3078,12 +3080,13 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }
       const tokenOrCode = extractInviteCodeOrToken(rawInput);
       if (!tokenOrCode) {
-        return { ok: false, error: 'Invalid invitation code or link.' };
+        return { ok: false, error: 'Invalid invitation link.' };
       }
 
       const { data: resData, error } = await supabase.rpc('accept_trip_invitation', {
         p_token_or_code: tokenOrCode,
         p_link_member_id: linkMemberId ?? null,
+        p_member_name: memberName?.trim() || null,
       });
 
       if (error || !resData || resData.error) {

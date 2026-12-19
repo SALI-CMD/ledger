@@ -75,8 +75,8 @@ function MainApp() {
       return;
     }
 
-    // If cloud sync is settled (or preview resolved and user isn't a member yet), open the join prompt directly
-    if (isCloudSynced || (pendingInvitePreview && !pendingInvitePreview.valid)) {
+    // Wait until both cloud sync and invitation preview resolve before opening Join Trip modal
+    if (isCloudSynced && pendingInvitePreview !== null) {
       setJoinTripOpen(true);
     }
   }, [

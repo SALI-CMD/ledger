@@ -1,22 +1,13 @@
 import { useEffect, useState } from 'react';
-import {
-  CheckCircle2,
-  Link2,
-  Loader2,
-  MapPin,
-  Users,
-  WifiOff,
-} from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
+import { Calendar, Loader2, Users, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input, Label, Select } from '@/components/ui/input';
+import { Input, Label } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { extractInviteTokenOrCode, formatShortDate } from '@/lib/utils';
 import type { InvitationPreview } from '@/types';
@@ -29,6 +20,7 @@ interface JoinTripModalProps {
 
 export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalProps) {
   const {
+    user,
     trips,
     pendingInviteToken,
     pendingInvitePreview,
@@ -37,34 +29,67 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
     acceptTripInvitation,
     setActiveTripId,
     isOnline,
-    pushToast,
   } = useTripLedger();
 
   const [inputValue, setInputValue] = useState('');
+  const [memberName, setMemberName] = useState('');
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
-  const [selectedMemberId, setSelectedMemberId] = useState('');
   const [checking, setChecking] = useState(false);
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isInviteLinkFlow = Boolean(pendingInviteToken);
+
   useEffect(() => {
     if (!open) return;
+    setError(null);
+    setMemberName(user?.fullName?.trim() ?? '');
+
     if (pendingInviteToken) {
       setInputValue(pendingInviteToken);
       if (pendingInvitePreview) {
         setPreview(pendingInvitePreview);
-        setError(pendingInvitePreview.valid ? null : 'This invitation link is invalid or disabled.');
+        if (!pendingInvitePreview.valid) {
+          setError('This invitation link is invalid or has been revoked.');
+        }
       } else {
         setChecking(true);
         previewTripInvitation(pendingInviteToken)
           .then((res) => {
             setPreview(res);
-            setError(res.valid ? null : 'This invitation link is invalid or disabled.');
+            if (!res.valid) {
+              setError('This invitation link is invalid or has been revoked.');
+            }
           })
           .finally(() => setChecking(false));
       }
+    } else {
+      setInputValue('');
+      setPreview(null);
     }
-  }, [open, pendingInviteToken, pendingInvitePreview, previewTripInvitation]);
+  }, [open, pendingInviteToken, pendingInvitePreview, previewTripInvitation, user?.fullName]);
+
+  const alreadyJoined = Boolean(
+    preview?.valid && preview.tripId && trips.some((t) => t.id === preview.tripId)
+  );
+
+  // If the user is already a trip member, open the shared dashboard directly without asking for their name
+  useEffect(() => {
+    if (!open || !alreadyJoined || !preview?.tripId) return;
+    setActiveTripId(preview.tripId);
+    if (pendingInviteToken) dismissPendingInvite();
+    onOpenChange(false);
+    onJoined?.(preview.tripId);
+  }, [
+    open,
+    alreadyJoined,
+    preview?.tripId,
+    pendingInviteToken,
+    setActiveTripId,
+    dismissPendingInvite,
+    onOpenChange,
+    onJoined,
+  ]);
 
   const handleClose = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -84,17 +109,16 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
       return;
     }
     if (!isOnline) {
-      setError('You are offline. Connect to the internet to join a shared trip.');
+      setError('Connect to the internet to verify and join a trip.');
       return;
     }
     setChecking(true);
     setError(null);
-    setSelectedMemberId('');
     try {
       const res = await previewTripInvitation(cleaned);
       setPreview(res);
       if (!res.valid) {
-        setError('Invitation code or link was not found or has been disabled.');
+        setError('Invitation link was not found or has been revoked.');
       }
     } catch {
       setError('Unable to check invitation right now. Please try again.');
@@ -103,9 +127,15 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
     }
   };
 
-  const handleJoin = async () => {
-    const cleaned = extractInviteTokenOrCode(inputValue);
+  const handleJoinSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = extractInviteTokenOrCode(inputValue || pendingInviteToken || '');
+    const trimmedName = memberName.trim();
     if (!cleaned) return;
+    if (!trimmedName) {
+      setError('Please enter your name.');
+      return;
+    }
     if (!isOnline) {
       setError('Internet connection is required to join a shared trip.');
       return;
@@ -113,14 +143,13 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
     setJoining(true);
     setError(null);
     try {
-      const res = await acceptTripInvitation(cleaned, selectedMemberId || undefined);
+      const res = await acceptTripInvitation(cleaned, undefined, trimmedName);
       if (!res.ok || !res.tripId) {
         setError(res.error ?? 'Could not join trip.');
         return;
       }
       setInputValue('');
       setPreview(null);
-      setSelectedMemberId('');
       onOpenChange(false);
       onJoined?.(res.tripId);
     } finally {
@@ -128,48 +157,49 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
     }
   };
 
-  const unlinkedMembers = preview?.unlinkedMembers ?? [];
-  const alreadyJoined = Boolean(
-    preview?.tripId && trips.some((t) => t.id === preview.tripId)
-  );
-
   return (
     <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Join Shared Trip</DialogTitle>
-          <DialogDescription>
-            Paste a trip invitation link shared by the trip admin.
-          </DialogDescription>
+          <DialogTitle>Join Trip</DialogTitle>
         </DialogHeader>
 
         {!isOnline && (
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-200 flex items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" />
-            Offline mode active. Connect to the internet to verify and join a trip.
+            Connect to the internet to join this trip.
           </div>
         )}
 
-        <form onSubmit={(e) => void handleCheck(e)} className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="join-trip-code">Invitation Link</Label>
-            <div className="flex gap-2">
-              <Input
-                id="join-trip-code"
-                value={inputValue}
-                onChange={(e) => {
-                  setInputValue(e.target.value);
-                  setError(null);
-                }}
-                placeholder="https://tripledgerbysali.vercel.app/join/..."
-                disabled={joining}
-              />
-              <Button type="submit" variant="outline" disabled={checking || joining || !isOnline}>
-                {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Check'}
-              </Button>
+        {!isInviteLinkFlow && !preview?.valid && (
+          <form onSubmit={(e) => void handleCheck(e)} className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="join-trip-code">Invitation Link</Label>
+              <div className="flex gap-2">
+                <Input
+                  id="join-trip-code"
+                  value={inputValue}
+                  onChange={(e) => {
+                    setInputValue(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="https://tripledgerbysali.vercel.app/join/..."
+                  disabled={joining}
+                />
+                <Button type="submit" variant="outline" disabled={checking || joining || !isOnline}>
+                  {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Continue'}
+                </Button>
+              </div>
             </div>
+          </form>
+        )}
+
+        {checking && isInviteLinkFlow && (
+          <div className="py-6 flex items-center justify-center gap-2 text-sm text-[var(--muted-foreground)]">
+            <Loader2 className="h-4 w-4 animate-spin text-[#124D3E]" />
+            <span>Loading trip details...</span>
           </div>
-        </form>
+        )}
 
         {error && (
           <div
@@ -180,103 +210,59 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
           </div>
         )}
 
-        {preview?.valid && preview.tripName && (
-          <div className="rounded-2xl border border-[#134E3D]/25 bg-[#DCEFE5]/50 p-4 space-y-3.5 dark:border-[#2D8A6B]/40 dark:bg-[#193229]/60">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <Badge variant="default">Trip Found</Badge>
-                <h3 className="font-display text-lg font-extrabold mt-1.5">
-                  {preview.tripName}
-                </h3>
-                {preview.destination && (
-                  <p className="text-xs text-[var(--muted-foreground)] flex items-center gap-1 mt-0.5">
-                    <MapPin className="h-3 w-3" />
-                    {preview.destination}
-                  </p>
+        {preview?.valid && preview.tripName && !alreadyJoined && (
+          <form noValidate onSubmit={(e) => void handleJoinSubmit(e)} className="space-y-4">
+            <div className="rounded-2xl bg-[#E3F1EB] dark:bg-[#193229] px-4 py-3 space-y-1">
+              <p className="font-display text-base font-extrabold text-[#124D3E] dark:text-[#BCE3D1]">
+                {preview.tripName}
+              </p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#124D3E]/80 dark:text-[#BCE3D1]/80">
+                {preview.startDate && preview.endDate && (
+                  <span className="inline-flex items-center gap-1">
+                    <Calendar className="h-3.5 w-3.5" />
+                    {formatShortDate(preview.startDate)} – {formatShortDate(preview.endDate)}
+                  </span>
                 )}
-              </div>
-              <div className="text-right text-xs text-[var(--muted-foreground)]">
-                <span className="inline-flex items-center gap-1 font-semibold">
+                <span className="inline-flex items-center gap-1">
                   <Users className="h-3.5 w-3.5" />
-                  {preview.memberCount ?? 0}
+                  {preview.memberCount ?? 0}{' '}
+                  {(preview.memberCount ?? 0) === 1 ? 'member' : 'members'}
                 </span>
-                {preview.startDate && (
-                  <p className="mt-1">
-                    {formatShortDate(preview.startDate)}
-                  </p>
-                )}
               </div>
             </div>
 
-            {alreadyJoined && preview.tripId ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#134E3D] dark:text-[#6EE7B7]">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  You are already a member of this trip.
-                </div>
-                <Button
-                  type="button"
-                  className="w-full"
-                  onClick={() => {
-                    setActiveTripId(preview.tripId!);
-                    if (pendingInviteToken) dismissPendingInvite();
-                    onOpenChange(false);
-                    pushToast({ title: `Opened ${preview.tripName}`, variant: 'success' });
-                    onJoined?.(preview.tripId!);
-                  }}
-                >
-                  Open Trip Dashboard
-                </Button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {unlinkedMembers.length > 0 && (
-                  <div className="space-y-1.5">
-                    <Label htmlFor="link-existing-member">
-                      Link to an existing member (optional)
-                    </Label>
-                    <Select
-                      id="link-existing-member"
-                      value={selectedMemberId}
-                      onChange={(e) => setSelectedMemberId(e.target.value)}
-                      disabled={joining}
-                    >
-                      <option value="">Auto-match by name/email or add as new member</option>
-                      {unlinkedMembers.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.fullName}
-                        </option>
-                      ))}
-                    </Select>
-                    <p className="text-[11px] text-[var(--muted-foreground)]">
-                      Select your name if the admin already added you so no duplicate member is
-                      created.
-                    </p>
-                  </div>
-                )}
+            <div className="space-y-1.5">
+              <Label htmlFor="join-member-name">Your Name</Label>
+              <Input
+                id="join-member-name"
+                autoFocus
+                value={memberName}
+                onChange={(e) => {
+                  setMemberName(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="Enter your name"
+                disabled={joining}
+                required
+              />
+            </div>
 
-                <Button
-                  type="button"
-                  size="lg"
-                  className="w-full"
-                  disabled={joining || !isOnline}
-                  onClick={() => void handleJoin()}
-                >
-                  {joining ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      Joining Trip...
-                    </>
-                  ) : (
-                    <>
-                      <Link2 className="h-4 w-4" />
-                      Join Trip
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-          </div>
+            <Button
+              type="submit"
+              size="lg"
+              className="w-full"
+              disabled={joining || !isOnline}
+            >
+              {joining ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Joining Trip...
+                </>
+              ) : (
+                'Join Trip'
+              )}
+            </Button>
+          </form>
         )}
       </DialogContent>
     </Dialog>
