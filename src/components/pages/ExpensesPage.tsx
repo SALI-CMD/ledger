@@ -41,7 +41,6 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
 
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'pooled_fund' | 'personal'>('all');
   const [previewImage, setPreviewImage] = useState<{ title: string; url: string } | null>(null);
   const [actionExpense, setActionExpense] = useState<Expense | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Expense | null>(null);
@@ -82,8 +81,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
         e.categoryName.toLowerCase().includes(q) ||
         (e.notes ?? '').toLowerCase().includes(q);
       const matchesCat = categoryFilter === 'all' || e.categoryId === categoryFilter;
-      const matchesSrc = sourceFilter === 'all' || e.paymentSource === sourceFilter;
-      return matchesSearch && matchesCat && matchesSrc;
+      return matchesSearch && matchesCat;
     })
     .sort((a, b) => b.dateTime.localeCompare(a.dateTime));
 
@@ -120,7 +118,7 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
       </div>
 
       {/* Filters */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <div className="relative">
           <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
           <Input
@@ -140,16 +138,6 @@ export function ExpensesPage({ onAddExpense, onEditExpense }: ExpensesPageProps)
               {cat.name}
             </option>
           ))}
-        </Select>
-        <Select
-          value={sourceFilter}
-          onChange={(e) =>
-            setSourceFilter(e.target.value as 'all' | 'pooled_fund' | 'personal')
-          }
-        >
-          <option value="all">All Payment Sources</option>
-          <option value="pooled_fund">Shared Trip Expenses</option>
-          <option value="personal">Paid Personally (Reimbursable)</option>
         </Select>
       </div>
 
