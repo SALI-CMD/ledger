@@ -399,8 +399,8 @@ export function ProfilePage({
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold">Email</label>
-              <Input value={user?.email ?? ''} disabled />
+              <label className="text-xs font-semibold">Unique User ID</label>
+              <Input value={user?.username ? `@${user.username}` : user?.email ?? ''} disabled />
             </div>
             <Button type="submit" size="sm" disabled={savingProfile}>
               {savingProfile ? 'Saving…' : 'Save Name'}

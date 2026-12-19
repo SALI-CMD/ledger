@@ -23,7 +23,7 @@ export function AddMemberModal({
     isOnline,
     isActiveTripAdmin,
     searchRegisteredUsers,
-    inviteUserToTrip,
+    addRegisteredUserToTrip,
     updateMember,
     pushToast,
   } = useTripLedger();
@@ -127,18 +127,20 @@ export function AddMemberModal({
   };
 
   const handleInviteUser = async (match: RegisteredUserMatch) => {
-    if (!activeTrip || match.alreadyMember || match.pendingInvite) return;
+    if (!activeTrip || match.alreadyMember) return;
     setInvitingUserId(match.userId);
     setSearchError(null);
     try {
-      const res = await inviteUserToTrip(activeTrip.id, match.userId);
+      const res = await addRegisteredUserToTrip(activeTrip.id, match.userId);
       if (!res.ok) {
-        setSearchError(res.error ?? 'Could not send invitation.');
+        setSearchError(res.error ?? 'Could not add member.');
         return;
       }
       setResults((prev) =>
         prev.map((item) =>
-          item.userId === match.userId ? { ...item, pendingInvite: true } : item
+          item.userId === match.userId
+            ? { ...item, alreadyMember: true, pendingInvite: false }
+            : item
         )
       );
     } finally {
@@ -249,7 +251,7 @@ export function AddMemberModal({
             <div className="max-h-72 overflow-y-auto space-y-2">
               {!query.trim() ? (
                 <p className="py-6 text-center text-xs text-[var(--muted-foreground)]">
-                  Search registered TripLedger users by name, @username, or ID to invite them to{' '}
+                  Search registered TripLedger users by name, @username, or ID to add them to{' '}
                   <strong>{activeTrip.name}</strong>.
                 </p>
               ) : searching && results.length === 0 ? (
@@ -296,10 +298,6 @@ export function AddMemberModal({
                           <span className="inline-flex items-center gap-1 rounded-full bg-white dark:bg-[#292929] px-3 py-1.5 text-xs font-semibold text-[var(--muted-foreground)]">
                             <Check className="h-3 w-3" />
                             Added
-                          </span>
-                        ) : u.pendingInvite ? (
-                          <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-white dark:bg-[#292929] px-3 py-1.5 text-xs font-semibold text-[var(--muted-foreground)]">
-                            Invited
                           </span>
                         ) : (
                           <Button

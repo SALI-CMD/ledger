@@ -98,11 +98,20 @@ interface TripLedgerContextValue {
     password: string,
     rememberMe?: boolean
   ) => Promise<{ error?: string; unverifiedEmail?: boolean }>;
+  signInWithUserId: (
+    userId: string,
+    password: string,
+    rememberMe?: boolean
+  ) => Promise<{ error?: string }>;
   signUpWithEmail: (
     email: string,
     password: string,
     fullName?: string
   ) => Promise<{ error?: string; requiresEmailVerification?: boolean }>;
+  signUpWithUserId: (
+    userId: string,
+    password: string
+  ) => Promise<{ error?: string }>;
   checkUsernameAvailable: (username: string) => Promise<{ available: boolean; error?: string }>;
   completeProfileSetup: (input: {
     fullName: string;
@@ -141,6 +150,10 @@ interface TripLedgerContextValue {
   pendingTripInvites: PendingTripInvite[];
   refreshPendingTripInvites: () => Promise<void>;
   searchRegisteredUsers: (query: string, tripId?: string) => Promise<RegisteredUserMatch[]>;
+  addRegisteredUserToTrip: (
+    tripId: string,
+    targetUserId: string
+  ) => Promise<{ ok: boolean; status?: string; error?: string }>;
   inviteUserToTrip: (tripId: string, targetUserId: string) => Promise<{ ok: boolean; error?: string }>;
   respondToTripInvite: (
     requestId: string,
@@ -1717,6 +1730,118 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
 
       if (authRes.user) {
         setIsPasswordRecovery(false);
+        await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
+      }
+      return {};
+    },
+    [hydrateAuthenticatedUser]
+  );
+
+  const signInWithUserId = useCallback(
+    async (
+      rawUserId: string,
+      password: string,
+      rememberMe = true
+    ): Promise<{ error?: string }> => {
+      const cleanId = rawUserId.trim().replace(/^@+/, '').toLowerCase();
+      if (!/^[a-z0-9_]{3,24}$/.test(cleanId)) {
+        return { error: 'Enter a valid Unique User ID (3–24 letters, numbers, or _).' };
+      }
+      if (!password) {
+        return { error: 'Please enter your password.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return {
+          error: 'Sign-in service is temporarily unavailable. Please try again shortly.',
+        };
+      }
+
+      setRememberMePreference(rememberMe);
+
+      let loginEmail = `${cleanId}@users.tripledger.app`;
+      try {
+        const { data: resolvedEmail } = await supabase.rpc('resolve_login_email_by_username', {
+          p_username: cleanId,
+        });
+        if (typeof resolvedEmail === 'string' && resolvedEmail.includes('@')) {
+          loginEmail = resolvedEmail;
+        }
+      } catch {
+        // Fall back to deterministic internal auth email
+      }
+
+      const { data: authRes, error } = await supabase.auth.signInWithPassword({
+        email: loginEmail,
+        password,
+      });
+
+      if (error) {
+        if (/invalid login credentials|email not confirmed/i.test(error.message)) {
+          return { error: 'Incorrect User ID or password. Please check and try again.' };
+        }
+        return { error: error.message };
+      }
+
+      if (authRes.user) {
+        setIsPasswordRecovery(false);
+        await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
+      }
+      return {};
+    },
+    [hydrateAuthenticatedUser]
+  );
+
+  const signUpWithUserId = useCallback(
+    async (rawUserId: string, password: string): Promise<{ error?: string }> => {
+      const cleanId = rawUserId.trim().replace(/^@+/, '').toLowerCase();
+      if (!/^[a-z0-9_]{3,24}$/.test(cleanId)) {
+        return { error: 'Unique User ID must be 3–24 lowercase letters, numbers, or underscores.' };
+      }
+      if (password.length < 6) {
+        return { error: 'Password must be at least 6 characters.' };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return {
+          error: 'Account creation is temporarily unavailable. Please try again shortly.',
+        };
+      }
+
+      const { data: isAvailable, error: checkErr } = await supabase.rpc(
+        'check_username_available',
+        { p_username: cleanId }
+      );
+      if (checkErr) {
+        return { error: checkErr.message };
+      }
+      if (!isAvailable) {
+        return { error: 'This User ID is already taken. Please choose another.' };
+      }
+
+      const internalEmail = `${cleanId}@users.tripledger.app`;
+      const { data: authRes, error } = await supabase.auth.signUp({
+        email: internalEmail,
+        password,
+        options: {
+          data: {
+            username: cleanId,
+            profile_completed: false,
+          },
+        },
+      });
+      if (error) {
+        if (/already registered/i.test(error.message)) {
+          return { error: 'This User ID is already taken. Please choose another.' };
+        }
+        return { error: error.message };
+      }
+      if (
+        authRes.user &&
+        Array.isArray(authRes.user.identities) &&
+        authRes.user.identities.length === 0
+      ) {
+        return { error: 'This User ID is already taken. Please choose another.' };
+      }
+      if (authRes.user && authRes.session) {
         await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
       }
       return {};
@@ -3338,6 +3463,53 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     [sessionKind]
   );
 
+  const addRegisteredUserToTrip = useCallback(
+    async (
+      tripId: string,
+      targetUserId: string
+    ): Promise<{ ok: boolean; status?: string; error?: string }> => {
+      if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
+        return { ok: false, error: 'Internet connection is required to add members.' };
+      }
+      const { data: resData, error } = await supabase.rpc('add_registered_user_to_trip', {
+        p_trip_id: tripId,
+        p_target_user_id: targetUserId,
+      });
+      if (error) {
+        return { ok: false, error: error.message };
+      }
+      const res = (resData ?? {}) as {
+        ok?: boolean;
+        status?: string;
+        error?: string;
+        fullName?: string;
+      };
+      if (!res.ok) {
+        const msgMap: Record<string, string> = {
+          not_a_trip_member: 'Only trip members can add other users.',
+          trip_unavailable: 'This trip is closed or unavailable.',
+          user_not_found: 'User not found.',
+        };
+        return { ok: false, error: (res.error && msgMap[res.error]) || 'Could not add member.' };
+      }
+
+      await pullAndMergeCloudData(user.id, { profile: user });
+      if (res.status === 'already_member') {
+        pushToast({
+          title: `${res.fullName ?? 'User'} is already on this trip`,
+          variant: 'default',
+        });
+      } else {
+        pushToast({
+          title: `Added ${res.fullName ?? 'member'}`,
+          variant: 'success',
+        });
+      }
+      return { ok: true, status: res.status };
+    },
+    [pullAndMergeCloudData, pushToast, sessionKind, user]
+  );
+
   const inviteUserToTrip = useCallback(
     async (tripId: string, targetUserId: string): Promise<{ ok: boolean; error?: string }> => {
       if (!user || sessionKind !== 'authenticated' || !isSupabaseConfigured || !supabase) {
@@ -3626,7 +3798,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     isPasswordRecovery,
     clearAuthError,
     signInWithEmail,
+    signInWithUserId,
     signUpWithEmail,
+    signUpWithUserId,
     checkUsernameAvailable,
     completeProfileSetup,
     resendVerificationEmail,
@@ -3657,6 +3831,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     pendingTripInvites,
     refreshPendingTripInvites,
     searchRegisteredUsers,
+    addRegisteredUserToTrip,
     inviteUserToTrip,
     respondToTripInvite,
     transferTripOwnership,
