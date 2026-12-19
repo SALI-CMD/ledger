@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { formatCurrency, getCurrencyConfig, toMinorUnits } from '@/lib/currency';
-import type { Member, MemberPayMode } from '@/types';
+import type { Member } from '@/types';
 
 interface ContributionsPageProps {
   onAddMember: () => void;
@@ -40,7 +40,6 @@ export function ContributionsPage({
     isActiveTripAdmin,
     tripMembers,
     tripContributions,
-    updateMember,
     updateMemberFund,
     deleteMember,
     pushToast,
@@ -122,9 +121,6 @@ export function ContributionsPage({
 
   const isReadOnly = activeTrip.readOnly || !isActiveTripAdmin;
   const symbol = currencyCfg.symbol.trim();
-  const shareByMemberId = new Map(
-    (activeSummary?.memberSummaries ?? []).map((ms) => [ms.memberId, ms.allocatedExpenseShareMinor])
-  );
 
   const flashSaved = () => {
     setErrorMsg(null);
@@ -170,14 +166,6 @@ export function ContributionsPage({
       delete timersRef.current[memberId];
       commitMemberFund(memberId, drafts[memberId] ?? '');
     }
-  };
-
-  const handleTogglePayMode = (member: Member) => {
-    if (isReadOnly) return;
-    const current: MemberPayMode = member.payMode === 'gpay' ? 'gpay' : 'cash';
-    const next: MemberPayMode = current === 'cash' ? 'gpay' : 'cash';
-    updateMember(member.id, { payMode: next });
-    flashSaved();
   };
 
   const handleConfirmDelete = (member: Member) => {
@@ -312,7 +300,6 @@ export function ContributionsPage({
                 .toUpperCase();
 
               const value = drafts[member.id] ?? '';
-              const payMode: MemberPayMode = member.payMode === 'gpay' ? 'gpay' : 'cash';
               const isConfirmingDelete = confirmDeleteId === member.id;
 
               if (isConfirmingDelete) {
@@ -366,39 +353,15 @@ export function ContributionsPage({
                       </span>
                     </button>
 
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <button
-                          type="button"
-                          disabled={isReadOnly}
-                          onClick={() => onEditMember(member)}
-                          className="block max-w-full truncate text-left text-sm font-semibold hover:underline disabled:hover:no-underline cursor-pointer disabled:cursor-default"
-                        >
-                          {member.fullName}
-                        </button>
-                        {(member.role === 'admin' || member.userId === activeTrip.organizerId) && (
-                          <span className="shrink-0 rounded-full bg-[#111111] px-2 py-0.5 text-[10px] font-bold text-white dark:bg-white dark:text-[#111111]">
-                            Admin
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--muted-foreground)]">
-                        <span className="tabular-nums">
-                          Share {formatCurrency(shareByMemberId.get(member.id) ?? 0, currencyCode)}
-                        </span>
-                        <span>·</span>
-                        <button
-                          type="button"
-                          disabled={isReadOnly}
-                          onClick={() => handleTogglePayMode(member)}
-                          aria-label={`Payment method for ${member.fullName}: ${
-                            payMode === 'gpay' ? 'GPay' : 'Cash'
-                          }. Tap to switch.`}
-                          className="font-semibold hover:text-[var(--foreground)] cursor-pointer disabled:cursor-default"
-                        >
-                          {payMode === 'gpay' ? 'GPay' : 'Cash'}
-                        </button>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <button
+                        type="button"
+                        disabled={isReadOnly}
+                        onClick={() => onEditMember(member)}
+                        className="block max-w-full truncate text-left text-sm font-semibold hover:underline disabled:hover:no-underline cursor-pointer disabled:cursor-default"
+                      >
+                        {member.fullName}
+                      </button>
                     </div>
                   </div>
 

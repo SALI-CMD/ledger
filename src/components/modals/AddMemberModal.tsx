@@ -5,8 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input, Label } from '@/components/ui/input';
 import { useTripLedger } from '@/context/TripLedgerContext';
 import { getCurrencyConfig, toMinorUnits } from '@/lib/currency';
-import { cn } from '@/lib/utils';
-import type { Member, MemberPayMode } from '@/types';
+import type { Member } from '@/types';
 
 interface AddMemberModalProps {
   open: boolean;
@@ -23,7 +22,6 @@ export function AddMemberModal({
 
   const [name, setName] = useState('');
   const [fundDigits, setFundDigits] = useState('');
-  const [payMode, setPayMode] = useState<MemberPayMode>('cash');
   const [nameError, setNameError] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -37,11 +35,9 @@ export function AddMemberModal({
       const major = Math.round(minor / Math.pow(10, currencyCfg.decimals));
       setName(editingMember.fullName);
       setFundDigits(major > 0 ? String(major) : '');
-      setPayMode(editingMember.payMode ?? 'cash');
     } else {
       setName('');
       setFundDigits('');
-      setPayMode('cash');
     }
 
     const timer = requestAnimationFrame(() => {
@@ -69,7 +65,7 @@ export function AddMemberModal({
       updateMember(editingMember.id, {
         fullName: trimmedName,
         fundMinor,
-        payMode,
+        payMode: editingMember.payMode ?? 'cash',
       });
       pushToast({ title: 'Member updated', variant: 'success' });
     } else {
@@ -77,7 +73,7 @@ export function AddMemberModal({
         fullName: trimmedName,
         expectedContributionMinor: 0,
         fundMinor,
-        payMode,
+        payMode: 'cash',
       });
       pushToast({ title: `Added ${trimmedName}`, variant: 'success' });
     }
@@ -141,31 +137,6 @@ export function AddMemberModal({
                 onChange={(e) => setFundDigits(e.target.value.replace(/\D/g, ''))}
                 className="pl-8 tabular-nums"
               />
-            </div>
-          </div>
-
-          <div>
-            <Label>Paid by</Label>
-            <div className="grid grid-cols-2 gap-2.5">
-              {(['cash', 'gpay'] as const).map((mode) => {
-                const selected = payMode === mode;
-                return (
-                  <button
-                    key={mode}
-                    type="button"
-                    onClick={() => setPayMode(mode)}
-                    aria-pressed={selected}
-                    className={cn(
-                      'min-h-[44px] rounded-xl border px-4 py-2 text-sm font-semibold transition-smooth cursor-pointer',
-                      selected
-                        ? 'border-[#111111] bg-[#111111] text-white dark:border-white dark:bg-white dark:text-[#111111]'
-                        : 'border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--muted)]'
-                    )}
-                  >
-                    {mode === 'cash' ? 'Cash' : 'GPay'}
-                  </button>
-                );
-              })}
             </div>
           </div>
 
