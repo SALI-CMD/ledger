@@ -207,7 +207,7 @@ export function slugifyTripName(name: string): string {
   return slug || 'trip';
 }
 
-export function generateShortSecureSuffix(length = 8): string {
+export function generateShortSecureSuffix(length = 6): string {
   const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
   const bytes = new Uint8Array(length);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -225,7 +225,7 @@ export function generateShortSecureSuffix(length = 8): string {
 }
 
 export function generateTripInviteToken(tripName: string): string {
-  return `${slugifyTripName(tripName)}-${generateShortSecureSuffix(8)}`;
+  return `${slugifyTripName(tripName)}-${generateShortSecureSuffix(6)}`;
 }
 
 export function buildTripInviteUrl(inviteToken: string): string {

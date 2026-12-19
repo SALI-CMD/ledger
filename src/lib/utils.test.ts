@@ -17,7 +17,7 @@ describe('Trip Invitation URL utilities', () => {
 
   it('generates short slugged tokens and production /join/ URLs', () => {
     const token = generateTripInviteToken('Ooty');
-    expect(token).toMatch(/^ooty-[a-z2-9]{8}$/);
+    expect(token).toMatch(/^ooty-[a-z2-9]{6}$/);
     expect(getPublicAppOrigin()).toBe(PRODUCTION_APP_URL);
     expect(buildTripInviteUrl(token)).toBe(`${PRODUCTION_APP_URL}/join/${token}`);
   });

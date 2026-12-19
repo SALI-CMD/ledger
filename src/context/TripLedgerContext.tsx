@@ -3064,12 +3064,32 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
   const createOrGetTripInvitation = useCallback(
     (tripId: string): TripInvitation | null => {
       if (!user || getRoleForTrip(tripId) !== 'admin') return null;
+      const targetTrip = (dataRef.current.trips ?? []).find((t) => t.id === tripId);
       const existing = (dataRef.current.tripInvitations ?? []).find(
         (inv) => inv.tripId === tripId && inv.isActive
       );
-      if (existing) return existing;
 
-      const targetTrip = (dataRef.current.trips ?? []).find((t) => t.id === tripId);
+      // Automatically shorten any legacy long hex invitation token to the short slug format
+      const needsShortening =
+        existing &&
+        (/^[0-9a-f]{24,}$/i.test(existing.inviteToken) || existing.inviteToken.length > 36);
+      if (existing && !needsShortening) return existing;
+
+      if (existing && needsShortening) {
+        const shortened: TripInvitation = {
+          ...existing,
+          inviteToken: generateTripInviteToken(targetTrip?.name ?? 'trip'),
+        };
+        setData((prev) => ({
+          ...prev,
+          tripInvitations: (prev.tripInvitations ?? []).map((inv) =>
+            inv.id === existing.id ? shortened : inv
+          ),
+        }));
+        void queueMutation('invitation', 'upsert', shortened);
+        return shortened;
+      }
+
       const inv: TripInvitation = {
         id: generateId('inv'),
         tripId,
