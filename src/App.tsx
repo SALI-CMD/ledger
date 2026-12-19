@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthScreen } from '@/components/auth/AuthScreen';
+import { ProfileSetupScreen } from '@/components/auth/ProfileSetupScreen';
 import { AppShell, type NavTab } from '@/components/layout/AppShell';
 import { ActivityHistoryModal } from '@/components/modals/ActivityHistoryModal';
 import { AddExpenseModal } from '@/components/modals/AddExpenseModal';
@@ -30,9 +31,12 @@ function MainApp() {
     setActiveTripId,
     pendingInviteToken,
     pendingInvitePreview,
+    acceptTripInvitation,
     dismissPendingInvite,
     pushToast,
   } = useTripLedger();
+
+  const autoAcceptingTokenRef = useRef<string | null>(null);
 
   const [shareToken, setShareToken] = useState<string | null>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -57,26 +61,62 @@ function MainApp() {
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
 
   useEffect(() => {
-    if (!user || isPasswordRecovery || !pendingInviteToken) return;
-    const previewTripId = pendingInvitePreview?.valid ? pendingInvitePreview.tripId : undefined;
-    const alreadyMember = Boolean(previewTripId && trips.some((t) => t.id === previewTripId));
+    if (
+      !user ||
+      isPasswordRecovery ||
+      user.profileCompleted === false ||
+      !pendingInviteToken ||
+      !isCloudSynced ||
+      pendingInvitePreview === null
+    ) {
+      return;
+    }
 
-    if (alreadyMember && previewTripId) {
+    if (!pendingInvitePreview.valid || !pendingInvitePreview.tripId) {
+      pushToast({
+        title: 'Invitation link is invalid or has been revoked',
+        variant: 'error',
+      });
+      dismissPendingInvite();
+      return;
+    }
+
+    const previewTripId = pendingInvitePreview.tripId;
+    const alreadyMember = trips.some((t) => t.id === previewTripId);
+
+    if (alreadyMember) {
       setJoinTripOpen(false);
       setActiveTripId(previewTripId);
       setActiveTab('home');
       dismissPendingInvite();
       pushToast({
-        title: `Opened ${pendingInvitePreview?.tripName ?? 'shared trip'}`,
+        title: `Opened ${pendingInvitePreview.tripName ?? 'shared trip'}`,
         variant: 'success',
       });
       return;
     }
 
-    // Wait until both cloud sync and invitation preview resolve before opening Join Trip modal
-    if (isCloudSynced && pendingInvitePreview !== null) {
-      setJoinTripOpen(true);
-    }
+    if (autoAcceptingTokenRef.current === pendingInviteToken) return;
+    autoAcceptingTokenRef.current = pendingInviteToken;
+
+    void acceptTripInvitation(pendingInviteToken, undefined, user.fullName).then((res) => {
+      if (res.ok && res.tripId) {
+        setJoinTripOpen(false);
+        setActiveTripId(res.tripId);
+        setActiveTab('home');
+        dismissPendingInvite();
+        pushToast({
+          title: `Joined ${pendingInvitePreview.tripName ?? 'shared trip'}`,
+          variant: 'success',
+        });
+      } else {
+        autoAcceptingTokenRef.current = null;
+        setJoinTripOpen(true);
+        if (res.error) {
+          pushToast({ title: res.error, variant: 'error' });
+        }
+      }
+    });
   }, [
     user,
     isPasswordRecovery,
@@ -84,6 +124,7 @@ function MainApp() {
     pendingInviteToken,
     pendingInvitePreview,
     trips,
+    acceptTripInvitation,
     setActiveTripId,
     dismissPendingInvite,
     pushToast,
@@ -102,7 +143,7 @@ function MainApp() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[var(--background)]">
         <div className="text-center space-y-2">
-          <div className="mx-auto h-10 w-10 animate-pulse rounded-2xl bg-[#134E3D]" />
+          <div className="mx-auto h-10 w-10 animate-pulse rounded-2xl bg-[#111111] dark:bg-white" />
           <p className="text-sm font-medium text-[var(--muted-foreground)]">
             Loading TripLedger...
           </p>
@@ -131,6 +172,15 @@ function MainApp() {
     return (
       <>
         <AuthScreen />
+        <Toaster />
+      </>
+    );
+  }
+
+  if (user.profileCompleted === false) {
+    return (
+      <>
+        <ProfileSetupScreen />
         <Toaster />
       </>
     );

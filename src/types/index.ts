@@ -43,8 +43,10 @@ export interface UserProfile {
   email: string;
   phone?: string;
   fullName: string;
+  username?: string;
   avatarUrl?: string;
   defaultCurrency: string;
+  profileCompleted?: boolean;
   createdAt: string;
 }
 

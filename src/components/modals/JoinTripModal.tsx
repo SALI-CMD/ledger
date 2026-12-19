@@ -32,7 +32,6 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
   } = useTripLedger();
 
   const [inputValue, setInputValue] = useState('');
-  const [memberName, setMemberName] = useState('');
   const [preview, setPreview] = useState<InvitationPreview | null>(null);
   const [checking, setChecking] = useState(false);
   const [joining, setJoining] = useState(false);
@@ -43,7 +42,6 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
   useEffect(() => {
     if (!open) return;
     setError(null);
-    setMemberName(user?.fullName?.trim() ?? '');
 
     if (pendingInviteToken) {
       setInputValue(pendingInviteToken);
@@ -67,7 +65,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
       setInputValue('');
       setPreview(null);
     }
-  }, [open, pendingInviteToken, pendingInvitePreview, previewTripInvitation, user?.fullName]);
+  }, [open, pendingInviteToken, pendingInvitePreview, previewTripInvitation]);
 
   const alreadyJoined = Boolean(
     preview?.valid && preview.tripId && trips.some((t) => t.id === preview.tripId)
@@ -130,12 +128,8 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = extractInviteTokenOrCode(inputValue || pendingInviteToken || '');
-    const trimmedName = memberName.trim();
+    const resolvedName = user?.fullName?.trim() || 'Member';
     if (!cleaned) return;
-    if (!trimmedName) {
-      setError('Please enter your name.');
-      return;
-    }
     if (!isOnline) {
       setError('Internet connection is required to join a shared trip.');
       return;
@@ -143,7 +137,7 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
     setJoining(true);
     setError(null);
     try {
-      const res = await acceptTripInvitation(cleaned, undefined, trimmedName);
+      const res = await acceptTripInvitation(cleaned, undefined, resolvedName);
       if (!res.ok || !res.tripId) {
         setError(res.error ?? 'Could not join trip.');
         return;
@@ -234,26 +228,17 @@ export function JoinTripModal({ open, onOpenChange, onJoined }: JoinTripModalPro
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="join-member-name">Your Name</Label>
-              <Input
-                id="join-member-name"
-                autoFocus
-                value={memberName}
-                onChange={(e) => {
-                  setMemberName(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="Enter your name"
-                disabled={joining}
-                required
-              />
-            </div>
+            {user?.fullName && (
+              <p className="text-xs text-[var(--muted-foreground)]">
+                Joining as <strong className="text-[var(--foreground)]">{user.fullName}</strong>{' '}
+                (Member)
+              </p>
+            )}
 
             <Button
               type="submit"
               size="lg"
-              className="w-full"
+              className="w-full rounded-full"
               disabled={joining || !isOnline}
             >
               {joining ? (

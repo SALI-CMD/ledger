@@ -9,7 +9,6 @@ import {
   Mail,
   Moon,
   Sun,
-  User,
   Wallet,
 } from 'lucide-react';
 import { InstallAppButton } from '@/components/pwa/InstallAppButton';
@@ -39,7 +38,6 @@ export function AuthScreen() {
   } = useTripLedger();
 
   const [tab, setTab] = useState<AuthTab>('login');
-  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -84,10 +82,6 @@ export function AuthScreen() {
     }
 
     if (tab === 'signup') {
-      if (fullName.trim().length < 2) {
-        setError('Please enter your full name.');
-        return;
-      }
       if (password.length < 6) {
         setError('Password must be at least 6 characters.');
         return;
@@ -107,7 +101,7 @@ export function AuthScreen() {
           if (res.unverifiedEmail) setUnverifiedEmail(true);
         }
       } else if (tab === 'signup') {
-        const res = await signUpWithEmail(email, password, fullName);
+        const res = await signUpWithEmail(email, password);
         if (res.error) {
           setError(res.error);
         } else if (res.requiresEmailVerification) {
@@ -167,10 +161,15 @@ export function AuthScreen() {
         </Button>
       </div>
 
-      <div className="w-full max-w-md space-y-4">
+      <div className="w-full max-w-md space-y-5">
         {/* Brand Header */}
-        <div className="text-center space-y-2">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-3xl bg-[#111111] text-white shadow-sm dark:bg-white dark:text-[#111111]">
+        <div className="text-center space-y-2.5">
+          <div
+            className="mx-auto flex h-14 w-14 items-center justify-center rounded-3xl text-white shadow-[0_14px_30px_rgba(0,0,0,0.22)] border border-white/10"
+            style={{
+              background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)',
+            }}
+          >
             <Wallet className="h-7 w-7" strokeWidth={1.75} />
           </div>
           <h1 className="font-display text-2xl font-extrabold tracking-tight">
@@ -182,25 +181,30 @@ export function AuthScreen() {
         </div>
 
         {pendingInvitePreview?.valid && pendingInvitePreview.tripName && (
-          <div className="rounded-3xl border border-[var(--border)] bg-[#F3F3F3] p-4 text-xs text-[#111111] dark:bg-[#1E1E1E] dark:text-white">
+          <div
+            className="rounded-3xl p-4 text-xs text-white shadow-[0_14px_30px_rgba(0,0,0,0.16)] border border-white/10"
+            style={{
+              background: 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)',
+            }}
+          >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-start gap-2.5">
-                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#111111] text-white dark:bg-white dark:text-[#111111]">
+                <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/15 text-white">
                   <Link2 className="h-3.5 w-3.5" />
                 </div>
                 <div className="space-y-0.5">
-                  <p className="font-bold text-sm">
+                  <p className="font-bold text-sm text-white">
                     Invited to {pendingInvitePreview.tripName}
                   </p>
-                  <p className="text-[var(--muted-foreground)]">
-                    Sign in or create an account with email and password to join this shared trip.
+                  <p className="text-white/70">
+                    Sign in or create an account to join this trip automatically.
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={dismissPendingInvite}
-                className="shrink-0 text-[11px] font-semibold underline opacity-75 hover:opacity-100 cursor-pointer"
+                className="shrink-0 text-[11px] font-semibold underline text-white/75 hover:text-white cursor-pointer"
               >
                 Dismiss
               </button>
@@ -208,11 +212,11 @@ export function AuthScreen() {
           </div>
         )}
 
-        <Card className="border-[var(--border)] shadow-md">
-          <CardContent className="p-5 sm:p-6 space-y-5">
+        <Card className="rounded-[32px] border-[var(--border)] shadow-[0_12px_36px_rgba(0,0,0,0.06)]">
+          <CardContent className="p-6 sm:p-7 space-y-5">
             {isPasswordRecovery ? (
               <div className="space-y-1 text-center">
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
+                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-[#F3F3F3] text-[#111111] dark:bg-[#292929] dark:text-white">
                   <KeyRound className="h-5 w-5" />
                 </div>
                 <h2 className="font-display text-lg font-bold">Set New Password</h2>
@@ -221,16 +225,16 @@ export function AuthScreen() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-2 rounded-xl bg-[var(--muted)] p-1">
+              <div className="grid grid-cols-2 rounded-full bg-[#F3F3F3] dark:bg-[#222222] p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setTab('login');
                     resetMessages();
                   }}
-                  className={`min-h-[44px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
+                  className={`min-h-[42px] rounded-full py-2 text-sm font-semibold transition-smooth cursor-pointer ${
                     tab === 'login' || tab === 'forgot'
-                      ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                      ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
                       : 'text-[var(--muted-foreground)]'
                   }`}
                 >
@@ -242,9 +246,9 @@ export function AuthScreen() {
                     setTab('signup');
                     resetMessages();
                   }}
-                  className={`min-h-[44px] rounded-lg py-2 text-sm font-semibold transition-smooth cursor-pointer ${
+                  className={`min-h-[42px] rounded-full py-2 text-sm font-semibold transition-smooth cursor-pointer ${
                     tab === 'signup'
-                      ? 'bg-[var(--card)] text-[var(--foreground)] shadow-xs'
+                      ? 'bg-[#111111] text-white shadow-xs dark:bg-white dark:text-[#111111]'
                       : 'text-[var(--muted-foreground)]'
                   }`}
                 >
@@ -256,7 +260,7 @@ export function AuthScreen() {
             {visibleError && (
               <div
                 role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300 space-y-2"
+                className="rounded-2xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300 space-y-2"
               >
                 <p>{visibleError}</p>
                 {unverifiedEmail && email.trim() && (
@@ -279,25 +283,6 @@ export function AuthScreen() {
             )}
 
             <form noValidate onSubmit={handleSubmit} className="space-y-4">
-              {!isPasswordRecovery && tab === 'signup' && (
-                <div>
-                  <Label htmlFor="auth-name">Full Name</Label>
-                  <div className="relative">
-                    <User className="absolute left-3.5 top-3.5 h-4 w-4 text-[var(--muted-foreground)]" />
-                    <Input
-                      id="auth-name"
-                      type="text"
-                      placeholder="e.g., Arjun Nair"
-                      value={fullName}
-                      onChange={(e) => setFullName(e.target.value)}
-                      className="pl-10"
-                      autoComplete="name"
-                      required
-                    />
-                  </div>
-                </div>
-              )}
-
               {!isPasswordRecovery && (
                 <div>
                   <Label htmlFor="auth-email">Email Address</Label>
@@ -361,7 +346,7 @@ export function AuthScreen() {
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                       title={showPassword ? 'Hide password' : 'Show password'}
-                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-full text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
                     >
                       {showPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -381,7 +366,7 @@ export function AuthScreen() {
                     onChange={(e) => setRememberMe(e.target.checked)}
                     className="h-4 w-4 rounded border-[var(--border)] accent-[#111111]"
                   />
-                  <span>Remember me on this device</span>
+                  <span>Remember me</span>
                 </label>
               )}
 
@@ -411,7 +396,7 @@ export function AuthScreen() {
                       title={
                         showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'
                       }
-                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-lg text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
+                      className="absolute right-1 top-0.5 flex h-10 w-10 items-center justify-center rounded-full text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer"
                     >
                       {showConfirmPassword ? (
                         <EyeOff className="h-4 w-4" />
@@ -423,7 +408,18 @@ export function AuthScreen() {
                 </div>
               )}
 
-              <Button type="submit" className="w-full min-h-[48px]" size="lg" disabled={loading}>
+              <Button
+                type="submit"
+                className="w-full min-h-[50px] rounded-full text-sm font-bold shadow-[0_12px_26px_rgba(0,0,0,0.18)]"
+                size="lg"
+                disabled={loading}
+                style={{
+                  background:
+                    theme === 'dark'
+                      ? undefined
+                      : 'linear-gradient(165deg, #383838 0%, #202020 45%, #0D0D0D 100%)',
+                }}
+              >
                 {isPasswordRecovery
                   ? loading
                     ? 'Updating...'
@@ -441,6 +437,38 @@ export function AuthScreen() {
                         : 'Send Reset Link'}
                 <ArrowRight className="h-4 w-4" />
               </Button>
+
+              {!isPasswordRecovery && tab === 'login' && (
+                <p className="text-center text-xs text-[var(--muted-foreground)] pt-1">
+                  New to TripLedger?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('signup');
+                      resetMessages();
+                    }}
+                    className="font-semibold text-[var(--foreground)] hover:underline cursor-pointer"
+                  >
+                    Create Account
+                  </button>
+                </p>
+              )}
+
+              {!isPasswordRecovery && tab === 'signup' && (
+                <p className="text-center text-xs text-[var(--muted-foreground)] pt-1">
+                  Already have an account?{' '}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('login');
+                      resetMessages();
+                    }}
+                    className="font-semibold text-[var(--foreground)] hover:underline cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </p>
+              )}
 
               {isPasswordRecovery && (
                 <button
@@ -477,14 +505,6 @@ export function AuthScreen() {
             )}
           </CardContent>
         </Card>
-
-        {/* Visible Read-Only Share Notice */}
-        <div className="flex items-start gap-2.5 rounded-3xl border border-[var(--border)] bg-[#F3F3F3] dark:bg-[#1A1A1A] px-4 py-3 text-xs text-[var(--foreground)]">
-          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--muted-foreground)]" />
-          <p>
-            <strong>Joining a trip?</strong> Members with a shared trip report link can view expenses and settlements directly without creating an account.
-          </p>
-        </div>
       </div>
     </div>
   );

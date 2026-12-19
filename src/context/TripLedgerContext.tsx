@@ -99,8 +99,14 @@ interface TripLedgerContextValue {
   signUpWithEmail: (
     email: string,
     password: string,
-    fullName: string
+    fullName?: string
   ) => Promise<{ error?: string; requiresEmailVerification?: boolean }>;
+  checkUsernameAvailable: (username: string) => Promise<{ available: boolean; error?: string }>;
+  completeProfileSetup: (input: {
+    fullName: string;
+    username: string;
+    avatarUrl: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   resendVerificationEmail: (email: string) => Promise<{ error?: string }>;
   sendPasswordReset: (email: string) => Promise<{ error?: string }>;
   completePasswordReset: (newPassword: string) => Promise<{ error?: string }>;
@@ -220,6 +226,8 @@ function mapSupabaseUser(u: {
   const rawAvatar =
     (u.user_metadata?.avatar_url as string | undefined) ||
     (u.user_metadata?.picture as string | undefined);
+  const profileCompleted = u.user_metadata?.profile_completed === false ? false : true;
+  const username = (u.user_metadata?.username as string | undefined)?.trim() || undefined;
   const metaName =
     (u.user_metadata?.full_name as string | undefined)?.trim() ||
     (u.user_metadata?.name as string | undefined)?.trim() ||
@@ -228,9 +236,11 @@ function mapSupabaseUser(u: {
   return {
     id: u.id,
     email: u.email ?? '',
-    fullName: metaName || fallbackEmailName,
+    fullName: profileCompleted ? metaName || fallbackEmailName : metaName,
+    username,
     avatarUrl: rawAvatar,
     defaultCurrency: 'INR',
+    profileCompleted,
     createdAt: u.created_at,
   };
 }
@@ -1175,22 +1185,38 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         try {
           const remoteUser = await withTimeout<{
             full_name?: string | null;
+            username?: string | null;
+            avatar_url?: string | null;
             default_currency?: string | null;
+            profile_completed?: boolean | null;
           } | null>(
             Promise.resolve(
               supabase
                 .from('users')
-                .select('full_name, default_currency')
+                .select('full_name, username, avatar_url, default_currency, profile_completed')
                 .eq('id', resolvedProfile.id)
                 .maybeSingle()
-            ).then((res) => (res.data as { full_name?: string | null; default_currency?: string | null } | null) ?? null),
+            ).then((res) => (res.data as {
+              full_name?: string | null;
+              username?: string | null;
+              avatar_url?: string | null;
+              default_currency?: string | null;
+              profile_completed?: boolean | null;
+            } | null) ?? null),
             2500,
             null
           );
-          if (remoteUser?.full_name?.trim() || remoteUser?.default_currency) {
+          if (remoteUser) {
+            const remoteCompleted =
+              typeof remoteUser.profile_completed === 'boolean'
+                ? remoteUser.profile_completed
+                : updatedProfile.profileCompleted !== false;
             updatedProfile = {
               ...updatedProfile,
+              profileCompleted: remoteCompleted,
               ...(remoteUser.full_name?.trim() ? { fullName: remoteUser.full_name.trim() } : {}),
+              ...(remoteUser.username?.trim() ? { username: remoteUser.username.trim() } : {}),
+              ...(remoteUser.avatar_url ? { avatarUrl: remoteUser.avatar_url } : {}),
               ...(remoteUser.default_currency ? { defaultCurrency: remoteUser.default_currency } : {}),
             };
             if (hydratedUserIdRef.current === updatedProfile.id) {
@@ -1212,6 +1238,7 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
                 email: updatedProfile.email,
                 full_name: updatedProfile.fullName,
                 avatar_url: updatedProfile.avatarUrl ?? null,
+                profile_completed: updatedProfile.profileCompleted !== false,
               },
               { onConflict: 'id' }
             )
@@ -1680,12 +1707,10 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     async (
       email: string,
       password: string,
-      fullName: string
+      fullName?: string
     ): Promise<{ error?: string; requiresEmailVerification?: boolean }> => {
       const normalizedEmail = email.trim().toLowerCase();
-      if (fullName.trim().length < 2) {
-        return { error: 'Please enter your full name.' };
-      }
+      const trimmedName = (fullName ?? '').trim();
       if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
         return { error: 'Please enter a valid email address.' };
       }
@@ -1705,11 +1730,14 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
         : '/?type=signup';
       const redirectTo =
         typeof window !== 'undefined' ? `${getPublicAppOrigin()}${inviteSuffix}` : undefined;
+      const hasFullName = trimmedName.length >= 2;
       const { data: authRes, error } = await supabase.auth.signUp({
         email: normalizedEmail,
         password,
         options: {
-          data: { full_name: fullName.trim() },
+          data: hasFullName
+            ? { full_name: trimmedName, profile_completed: true }
+            : { profile_completed: false },
           emailRedirectTo: redirectTo,
         },
       });
@@ -1739,14 +1767,11 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       }
 
       if (authRes.user) {
-        await hydrateAuthenticatedUser({
-          ...mapSupabaseUser(authRes.user),
-          fullName: fullName.trim(),
-        });
+        await hydrateAuthenticatedUser(mapSupabaseUser(authRes.user));
       }
       return {};
     },
-    [hydrateAuthenticatedUser]
+    [hydrateAuthenticatedUser, pendingInviteToken]
   );
 
   const resendVerificationEmail = useCallback(async (email: string): Promise<{ error?: string }> => {
@@ -1847,6 +1872,105 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       return {};
     },
     [pushToast, sessionKind]
+  );
+
+  const checkUsernameAvailable = useCallback(
+    async (username: string): Promise<{ available: boolean; error?: string }> => {
+      const clean = username.trim().toLowerCase();
+      if (!/^[a-z0-9_]{3,24}$/.test(clean)) {
+        return {
+          available: false,
+          error: 'Use 3–24 lowercase letters, numbers, or underscores.',
+        };
+      }
+      if (!isSupabaseConfigured || !supabase) {
+        return { available: false, error: 'Internet connection is required to check username.' };
+      }
+      const { data: isAvailable, error } = await supabase.rpc('check_username_available', {
+        p_username: clean,
+      });
+      if (error) {
+        return { available: false, error: error.message };
+      }
+      return { available: Boolean(isAvailable) };
+    },
+    []
+  );
+
+  const completeProfileSetup = useCallback(
+    async (input: {
+      fullName: string;
+      username: string;
+      avatarUrl: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!user) return { ok: false, error: 'Please sign in first.' };
+      const trimmedName = input.fullName.trim();
+      const cleanUsername = input.username.trim().toLowerCase();
+      const avatarUrl = input.avatarUrl.trim();
+
+      if (trimmedName.length < 2) {
+        return { ok: false, error: 'Please enter your full name.' };
+      }
+      if (!/^[a-z0-9_]{3,24}$/.test(cleanUsername)) {
+        return {
+          ok: false,
+          error: 'Username must be 3–24 lowercase letters, numbers, or underscores.',
+        };
+      }
+      if (!avatarUrl) {
+        return { ok: false, error: 'Please choose an avatar.' };
+      }
+      if (!isSupabaseConfigured || !supabase || sessionKind !== 'authenticated') {
+        return { ok: false, error: 'Internet connection is required to complete setup.' };
+      }
+
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('complete_user_profile', {
+        p_full_name: trimmedName,
+        p_username: cleanUsername,
+        p_avatar_url: avatarUrl,
+      });
+
+      if (rpcErr) {
+        return { ok: false, error: rpcErr.message };
+      }
+
+      const result = rpcRes as { ok?: boolean; error?: string } | null;
+      if (!result?.ok) {
+        const msgMap: Record<string, string> = {
+          username_taken: 'That username is already taken. Please choose another.',
+          invalid_username: 'Username must be 3–24 lowercase letters, numbers, or underscores.',
+          invalid_full_name: 'Please enter your full name.',
+          authentication_required: 'Please sign in again to continue.',
+        };
+        return {
+          ok: false,
+          error: (result?.error && msgMap[result.error]) || 'Could not save profile.',
+        };
+      }
+
+      await supabase.auth.updateUser({
+        data: {
+          full_name: trimmedName,
+          username: cleanUsername,
+          avatar_url: avatarUrl,
+          profile_completed: true,
+        },
+      });
+
+      const updated: UserProfile = {
+        ...user,
+        fullName: trimmedName,
+        username: cleanUsername,
+        avatarUrl,
+        profileCompleted: true,
+      };
+      setUser(updated);
+      if (getRememberMePreference()) {
+        saveLocalSessionUser(updated);
+      }
+      return { ok: true };
+    },
+    [sessionKind, user]
   );
 
   const updateProfile = useCallback(
@@ -3287,6 +3411,8 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     clearAuthError,
     signInWithEmail,
     signUpWithEmail,
+    checkUsernameAvailable,
+    completeProfileSetup,
     resendVerificationEmail,
     sendPasswordReset,
     completePasswordReset,
