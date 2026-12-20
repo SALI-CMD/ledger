@@ -1253,4 +1253,12 @@ $$;
 REVOKE ALL ON FUNCTION public.purge_expired_whatsapp_verification_data(INT, INT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.purge_expired_whatsapp_verification_data(INT, INT) TO service_role;
 
+REVOKE ALL ON TABLE public.whatsapp_verification_challenges FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.whatsapp_webhook_events FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.whatsapp_rate_limits FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.whatsapp_verification_challenges TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.whatsapp_webhook_events TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.whatsapp_rate_limits TO service_role;
+GRANT SELECT, INSERT, UPDATE ON TABLE public.users TO service_role;
+
 NOTIFY pgrst, 'reload schema';
