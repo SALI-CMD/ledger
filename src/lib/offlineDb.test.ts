@@ -409,4 +409,31 @@ describe('Per-user storage isolation & contributions migration', () => {
     expect(sanitized.tripInvitations.map((inv) => inv.id)).toEqual(['inv-owned']);
     expect(sanitized.activeTripId).toBe('trip-joined');
   });
+
+  it('10. Never uses localStorage as proof of phone verification', () => {
+    saveLocalSessionUser({
+      id: 'user-1',
+      email: '',
+      phone: '+919876543210',
+      phoneVerified: true,
+      phoneVerificationMethod: 'whatsapp_inbound',
+      fullName: 'Arjun',
+      defaultCurrency: 'INR',
+      profileCompleted: true,
+      createdAt: '2026-12-20T00:00:00Z',
+    });
+
+    const loaded = loadLocalSessionUser();
+    expect(loaded?.id).toBe('user-1');
+    expect(loaded?.phoneVerified).toBe(false);
+    expect(loaded?.phoneVerificationMethod).toBeNull();
+
+    // Even direct manual tampering in localStorage must not yield phoneVerified: true
+    localStorage.setItem(
+      'triple_ledger_session_user_v2',
+      JSON.stringify({ id: 'user-1', phoneVerified: true, phoneVerificationMethod: 'forged' })
+    );
+    const tampered = loadLocalSessionUser();
+    expect(tampered?.phoneVerified).toBe(false);
+  });
 });

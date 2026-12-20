@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AuthScreen } from '@/components/auth/AuthScreen';
 import { ProfileSetupScreen } from '@/components/auth/ProfileSetupScreen';
+import { WhatsAppVerifyScreen } from '@/components/auth/WhatsAppVerifyScreen';
 import { AppShell, type NavTab } from '@/components/layout/AppShell';
 import { ActivityHistoryModal } from '@/components/modals/ActivityHistoryModal';
 import { AddExpenseModal } from '@/components/modals/AddExpenseModal';
@@ -64,6 +65,7 @@ function MainApp() {
     if (
       !user ||
       isPasswordRecovery ||
+      user.phoneVerified !== true ||
       user.profileCompleted === false ||
       !pendingInviteToken ||
       !isCloudSynced ||
@@ -172,6 +174,15 @@ function MainApp() {
     return (
       <>
         <AuthScreen />
+        <Toaster />
+      </>
+    );
+  }
+
+  if (user.phoneVerified !== true) {
+    return (
+      <>
+        <WhatsAppVerifyScreen />
         <Toaster />
       </>
     );

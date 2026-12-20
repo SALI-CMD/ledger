@@ -112,6 +112,15 @@ interface TripLedgerContextValue {
     userId: string,
     password: string
   ) => Promise<{ error?: string }>;
+  completeSupabaseSession: (
+    accessToken: string,
+    refreshToken: string
+  ) => Promise<{ error?: string }>;
+  getSupabaseAccessToken: () => Promise<string | null>;
+  markPhoneVerified: (
+    phoneE164: string,
+    method: 'whatsapp_inbound' | 'independent_sms'
+  ) => Promise<void>;
   checkUsernameAvailable: (username: string) => Promise<{ available: boolean; error?: string }>;
   completeProfileSetup: (input: {
     fullName: string;
@@ -247,6 +256,9 @@ const TripLedgerContext = createContext<TripLedgerContextValue | null>(null);
 function mapSupabaseUser(u: {
   id: string;
   email?: string;
+  phone?: string;
+  phone_confirmed_at?: string;
+  app_metadata?: Record<string, unknown>;
   user_metadata?: Record<string, unknown>;
   created_at: string;
 }): UserProfile {
@@ -260,9 +272,17 @@ function mapSupabaseUser(u: {
     (u.user_metadata?.name as string | undefined)?.trim() ||
     '';
   const fallbackEmailName = u.email ? u.email.split('@')[0] : 'Organizer';
+  // Never trust user-editable user_metadata for phone verification
+  const phoneVerified =
+    u.app_metadata?.phone_verified === true || Boolean(u.phone_confirmed_at);
+  const phoneVerificationMethod =
+    (u.app_metadata?.phone_verification_method as string | undefined) || null;
   return {
     id: u.id,
     email: u.email ?? '',
+    phone: u.phone || undefined,
+    phoneVerified,
+    phoneVerificationMethod,
     fullName: profileCompleted ? metaName || fallbackEmailName : metaName,
     username,
     avatarUrl: rawAvatar,
@@ -1220,11 +1240,16 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
             avatar_url?: string | null;
             default_currency?: string | null;
             profile_completed?: boolean | null;
+            phone?: string | null;
+            phone_verified?: boolean | null;
+            phone_verification_method?: string | null;
           } | null>(
             Promise.resolve(
               supabase
                 .from('users')
-                .select('full_name, username, avatar_url, default_currency, profile_completed')
+                .select(
+                  'full_name, username, avatar_url, default_currency, profile_completed, phone, phone_verified, phone_verification_method'
+                )
                 .eq('id', resolvedProfile.id)
                 .maybeSingle()
             ).then((res) => (res.data as {
@@ -1233,6 +1258,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               avatar_url?: string | null;
               default_currency?: string | null;
               profile_completed?: boolean | null;
+              phone?: string | null;
+              phone_verified?: boolean | null;
+              phone_verification_method?: string | null;
             } | null) ?? null),
             2500,
             null
@@ -1242,9 +1270,18 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
               typeof remoteUser.profile_completed === 'boolean'
                 ? remoteUser.profile_completed
                 : updatedProfile.profileCompleted !== false;
+            const remotePhoneVerified =
+              typeof remoteUser.phone_verified === 'boolean'
+                ? remoteUser.phone_verified
+                : Boolean(updatedProfile.phoneVerified);
             updatedProfile = {
               ...updatedProfile,
               profileCompleted: remoteCompleted,
+              phoneVerified: remotePhoneVerified,
+              ...(remoteUser.phone?.trim() ? { phone: remoteUser.phone.trim() } : {}),
+              ...(remoteUser.phone_verification_method
+                ? { phoneVerificationMethod: remoteUser.phone_verification_method }
+                : {}),
               ...(remoteUser.full_name?.trim() ? { fullName: remoteUser.full_name.trim() } : {}),
               ...(remoteUser.username?.trim() ? { username: remoteUser.username.trim() } : {}),
               ...(remoteUser.avatar_url ? { avatarUrl: remoteUser.avatar_url } : {}),
@@ -1847,6 +1884,56 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
       return {};
     },
     [hydrateAuthenticatedUser]
+  );
+
+  const completeSupabaseSession = useCallback(
+    async (accessToken: string, refreshToken: string): Promise<{ error?: string }> => {
+      if (!isSupabaseConfigured || !supabase) {
+        return { error: 'Authentication service is unavailable.' };
+      }
+      const { data: sessionRes, error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      });
+      if (error || !sessionRes.user) {
+        return { error: error?.message || 'Could not establish verified session.' };
+      }
+      setIsPasswordRecovery(false);
+      await hydrateAuthenticatedUser(mapSupabaseUser(sessionRes.user));
+      return {};
+    },
+    [hydrateAuthenticatedUser]
+  );
+
+  const getSupabaseAccessToken = useCallback(async (): Promise<string | null> => {
+    if (!isSupabaseConfigured || !supabase) return null;
+    const { data: sessionRes } = await supabase.auth.getSession();
+    return sessionRes.session?.access_token ?? null;
+  }, []);
+
+  const markPhoneVerified = useCallback(
+    async (
+      phoneE164: string,
+      method: 'whatsapp_inbound' | 'independent_sms'
+    ): Promise<void> => {
+      setUser((prev) => {
+        if (!prev) return prev;
+        const next: UserProfile = {
+          ...prev,
+          phone: phoneE164,
+          phoneVerified: true,
+          phoneVerificationMethod: method,
+        };
+        if (getRememberMePreference()) {
+          saveLocalSessionUser(next);
+        }
+        return next;
+      });
+      if (isSupabaseConfigured && supabase) {
+        await supabase.auth.refreshSession().catch(() => {});
+      }
+    },
+    []
   );
 
   const signUpWithEmail = useCallback(
@@ -3801,6 +3888,9 @@ export function TripLedgerProvider({ children }: { children: React.ReactNode }) 
     signInWithUserId,
     signUpWithEmail,
     signUpWithUserId,
+    completeSupabaseSession,
+    getSupabaseAccessToken,
+    markPhoneVerified,
     checkUsernameAvailable,
     completeProfileSetup,
     resendVerificationEmail,

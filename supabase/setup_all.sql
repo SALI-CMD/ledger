@@ -780,4 +780,477 @@ CREATE TRIGGER trg_sync_trip_defaults
   FOR EACH ROW
   EXECUTE FUNCTION public.sync_trip_defaults();
 
+-- ============================================================================
+-- Inbound-Only WhatsApp Cloud API Phone Verification & Existing Account Migration
+-- ============================================================================
+
+ALTER TABLE public.users
+  ADD COLUMN IF NOT EXISTS phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS phone_verified_at TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS phone_e164_hash TEXT,
+  ADD COLUMN IF NOT EXISTS phone_verification_method TEXT,
+  ADD COLUMN IF NOT EXISTS legacy_migrated_at TIMESTAMPTZ;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'users_phone_verification_method_check'
+      AND conrelid = 'public.users'::regclass
+  ) THEN
+    ALTER TABLE public.users
+      ADD CONSTRAINT users_phone_verification_method_check
+      CHECK (phone_verification_method IN ('whatsapp_inbound', 'independent_sms', 'migrated_confirmed_phone'));
+  END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_verified_phone_hash
+  ON public.users (phone_e164_hash)
+  WHERE phone_verified = TRUE AND phone_e164_hash IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_users_phone_verified
+  ON public.users (phone_verified)
+  WHERE phone_verified = TRUE;
+
+UPDATE public.users u
+SET
+  phone = COALESCE(u.phone, au.phone),
+  phone_verified = TRUE,
+  phone_verified_at = COALESCE(u.phone_verified_at, au.phone_confirmed_at, NOW()),
+  phone_verification_method = COALESCE(u.phone_verification_method, 'migrated_confirmed_phone')
+FROM auth.users au
+WHERE u.id = au.id
+  AND u.phone_verified = FALSE
+  AND au.phone IS NOT NULL
+  AND au.phone_confirmed_at IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION public.protect_user_phone_verification_columns()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SET search_path = public
+AS $$
+BEGIN
+  IF COALESCE((SELECT current_setting('request.jwt.claim.role', true)), '') IN ('anon', 'authenticated') THEN
+    IF TG_OP = 'INSERT' THEN
+      IF NEW.phone_verified IS TRUE
+         OR NEW.phone_verified_at IS NOT NULL
+         OR NEW.phone_e164_hash IS NOT NULL
+         OR NEW.phone_verification_method IS NOT NULL THEN
+        RAISE EXCEPTION 'phone verification columns are server-managed' USING ERRCODE = '42501';
+      END IF;
+    ELSIF TG_OP = 'UPDATE' THEN
+      IF NEW.phone_verified IS DISTINCT FROM OLD.phone_verified
+         OR NEW.phone_verified_at IS DISTINCT FROM OLD.phone_verified_at
+         OR NEW.phone_e164_hash IS DISTINCT FROM OLD.phone_e164_hash
+         OR NEW.phone_verification_method IS DISTINCT FROM OLD.phone_verification_method
+         OR NEW.legacy_migrated_at IS DISTINCT FROM OLD.legacy_migrated_at THEN
+        RAISE EXCEPTION 'phone verification columns are server-managed' USING ERRCODE = '42501';
+      END IF;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_protect_user_phone_verification ON public.users;
+CREATE TRIGGER trg_protect_user_phone_verification
+  BEFORE INSERT OR UPDATE ON public.users
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_user_phone_verification_columns();
+
+CREATE OR REPLACE FUNCTION public.is_phone_verified_user()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.users u
+    WHERE u.id = (select auth.uid()) AND u.phone_verified = TRUE
+  );
+$$;
+
+REVOKE ALL ON FUNCTION public.is_phone_verified_user() FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.is_phone_verified_user() TO authenticated;
+
+DROP POLICY IF EXISTS "Require verified phone" ON public.trips;
+CREATE POLICY "Require verified phone" ON public.trips AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.categories;
+CREATE POLICY "Require verified phone" ON public.categories AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.members;
+CREATE POLICY "Require verified phone" ON public.members AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.contributions;
+CREATE POLICY "Require verified phone" ON public.contributions AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.expenses;
+CREATE POLICY "Require verified phone" ON public.expenses AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.expense_splits;
+CREATE POLICY "Require verified phone" ON public.expense_splits AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.settlements;
+CREATE POLICY "Require verified phone" ON public.settlements AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.shared_reports;
+CREATE POLICY "Require verified phone" ON public.shared_reports AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.trip_invitations;
+CREATE POLICY "Require verified phone" ON public.trip_invitations AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+DROP POLICY IF EXISTS "Require verified phone" ON public.activity_logs;
+CREATE POLICY "Require verified phone" ON public.activity_logs AS RESTRICTIVE
+  FOR ALL TO authenticated USING (public.is_phone_verified_user()) WITH CHECK (public.is_phone_verified_user());
+
+CREATE TABLE IF NOT EXISTS public.whatsapp_verification_challenges (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL UNIQUE,
+  phone_e164_hash TEXT NOT NULL,
+  origin_session_hash TEXT NOT NULL,
+  requested_username TEXT,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'verified', 'hidden_sender', 'sender_mismatch', 'expired', 'consumed', 'failed')),
+  status_reason TEXT,
+  matched_wamid TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  verified_at TIMESTAMPTZ,
+  consumed_at TIMESTAMPTZ
+);
+
+ALTER TABLE public.whatsapp_verification_challenges
+  ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE;
+
+CREATE INDEX IF NOT EXISTS idx_wa_challenges_session
+  ON public.whatsapp_verification_challenges (id, origin_session_hash);
+CREATE INDEX IF NOT EXISTS idx_wa_challenges_user_session
+  ON public.whatsapp_verification_challenges (user_id, id, origin_session_hash);
+CREATE INDEX IF NOT EXISTS idx_wa_challenges_expires
+  ON public.whatsapp_verification_challenges (expires_at);
+CREATE INDEX IF NOT EXISTS idx_wa_challenges_phone_hash
+  ON public.whatsapp_verification_challenges (phone_e164_hash);
+
+ALTER TABLE public.whatsapp_verification_challenges ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.whatsapp_webhook_events (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  wamid TEXT NOT NULL UNIQUE,
+  recipient_phone_number_id TEXT NOT NULL,
+  sender_kind TEXT NOT NULL
+    CHECK (sender_kind IN ('phone', 'bsuid_hidden', 'missing', 'non_text', 'invalid_command')),
+  outcome TEXT NOT NULL
+    CHECK (outcome IN ('verified', 'duplicate', 'no_match', 'hidden_sender', 'sender_mismatch', 'expired', 'already_consumed', 'wrong_recipient', 'ignored', 'error')),
+  challenge_id UUID REFERENCES public.whatsapp_verification_challenges(id) ON DELETE SET NULL,
+  error_detail TEXT,
+  received_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_wa_webhook_events_received
+  ON public.whatsapp_webhook_events (received_at);
+
+ALTER TABLE public.whatsapp_webhook_events ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.whatsapp_rate_limits (
+  bucket_key TEXT PRIMARY KEY,
+  window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  hit_count INT NOT NULL DEFAULT 1,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.whatsapp_rate_limits ENABLE ROW LEVEL SECURITY;
+
+CREATE OR REPLACE FUNCTION public.consume_whatsapp_rate_limit(
+  p_bucket_key TEXT,
+  p_limit INT,
+  p_window_seconds INT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_now TIMESTAMPTZ := NOW();
+  v_row public.whatsapp_rate_limits%ROWTYPE;
+  v_reset_at TIMESTAMPTZ;
+  v_retry_after INT;
+BEGIN
+  IF p_limit <= 0 OR p_window_seconds <= 0 THEN
+    RETURN jsonb_build_object('allowed', false, 'remaining', 0, 'retry_after_seconds', 60);
+  END IF;
+
+  INSERT INTO public.whatsapp_rate_limits (bucket_key, window_started_at, hit_count, updated_at)
+  VALUES (p_bucket_key, v_now, 1, v_now)
+  ON CONFLICT (bucket_key) DO UPDATE SET
+    window_started_at = CASE
+      WHEN public.whatsapp_rate_limits.window_started_at + make_interval(secs => p_window_seconds) <= v_now
+        THEN v_now
+      ELSE public.whatsapp_rate_limits.window_started_at
+    END,
+    hit_count = CASE
+      WHEN public.whatsapp_rate_limits.window_started_at + make_interval(secs => p_window_seconds) <= v_now
+        THEN 1
+      ELSE public.whatsapp_rate_limits.hit_count + 1
+    END,
+    updated_at = v_now
+  RETURNING * INTO v_row;
+
+  v_reset_at := v_row.window_started_at + make_interval(secs => p_window_seconds);
+  v_retry_after := GREATEST(1, CEIL(EXTRACT(EPOCH FROM (v_reset_at - v_now)))::INT);
+
+  IF v_row.hit_count > p_limit THEN
+    RETURN jsonb_build_object('allowed', false, 'remaining', 0, 'reset_at', v_reset_at, 'retry_after_seconds', v_retry_after);
+  END IF;
+
+  RETURN jsonb_build_object('allowed', true, 'remaining', GREATEST(0, p_limit - v_row.hit_count), 'reset_at', v_reset_at, 'retry_after_seconds', 0);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.consume_whatsapp_rate_limit(TEXT, INT, INT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.consume_whatsapp_rate_limit(TEXT, INT, INT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.process_whatsapp_inbound_verification(
+  p_wamid TEXT,
+  p_recipient_phone_number_id TEXT,
+  p_code_hash TEXT,
+  p_sender_phone_hash TEXT,
+  p_has_sender_phone BOOLEAN,
+  p_sender_kind TEXT,
+  p_is_text_command BOOLEAN
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_event_id UUID;
+  v_challenge public.whatsapp_verification_challenges%ROWTYPE;
+BEGIN
+  INSERT INTO public.whatsapp_webhook_events (wamid, recipient_phone_number_id, sender_kind, outcome)
+  VALUES (p_wamid, COALESCE(p_recipient_phone_number_id, ''), COALESCE(p_sender_kind, 'missing'), 'ignored')
+  ON CONFLICT (wamid) DO NOTHING
+  RETURNING id INTO v_event_id;
+
+  IF v_event_id IS NULL THEN
+    RETURN jsonb_build_object('status', 'duplicate', 'wamid', p_wamid);
+  END IF;
+
+  IF NOT COALESCE(p_is_text_command, FALSE) OR NULLIF(COALESCE(p_code_hash, ''), '') IS NULL THEN
+    RETURN jsonb_build_object('status', 'ignored', 'event_id', v_event_id);
+  END IF;
+
+  SELECT * INTO v_challenge
+  FROM public.whatsapp_verification_challenges
+  WHERE code_hash = p_code_hash
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    UPDATE public.whatsapp_webhook_events SET outcome = 'no_match' WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'no_match', 'event_id', v_event_id);
+  END IF;
+
+  IF v_challenge.consumed_at IS NOT NULL OR v_challenge.status = 'consumed' THEN
+    UPDATE public.whatsapp_webhook_events SET outcome = 'already_consumed', challenge_id = v_challenge.id WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'already_consumed', 'challenge_id', v_challenge.id);
+  END IF;
+
+  IF v_challenge.expires_at <= NOW() THEN
+    UPDATE public.whatsapp_verification_challenges
+    SET status = CASE WHEN status = 'pending' THEN 'expired' ELSE status END,
+        status_reason = COALESCE(status_reason, 'challenge_expired')
+    WHERE id = v_challenge.id;
+    UPDATE public.whatsapp_webhook_events SET outcome = 'expired', challenge_id = v_challenge.id WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'expired', 'challenge_id', v_challenge.id);
+  END IF;
+
+  IF v_challenge.status = 'verified' THEN
+    UPDATE public.whatsapp_webhook_events SET outcome = 'already_consumed', challenge_id = v_challenge.id WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'already_verified', 'challenge_id', v_challenge.id);
+  END IF;
+
+  IF NOT COALESCE(p_has_sender_phone, FALSE) OR NULLIF(COALESCE(p_sender_phone_hash, ''), '') IS NULL THEN
+    UPDATE public.whatsapp_verification_challenges
+    SET status = 'hidden_sender', status_reason = 'sender_phone_hidden_or_bsuid_only', matched_wamid = p_wamid
+    WHERE id = v_challenge.id;
+    UPDATE public.whatsapp_webhook_events SET outcome = 'hidden_sender', challenge_id = v_challenge.id WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'hidden_sender', 'challenge_id', v_challenge.id);
+  END IF;
+
+  IF p_sender_phone_hash <> v_challenge.phone_e164_hash THEN
+    UPDATE public.whatsapp_verification_challenges
+    SET status = 'sender_mismatch', status_reason = 'sender_phone_mismatch', matched_wamid = p_wamid
+    WHERE id = v_challenge.id;
+    UPDATE public.whatsapp_webhook_events SET outcome = 'sender_mismatch', challenge_id = v_challenge.id WHERE id = v_event_id;
+    RETURN jsonb_build_object('status', 'sender_mismatch', 'challenge_id', v_challenge.id);
+  END IF;
+
+  UPDATE public.whatsapp_verification_challenges
+  SET status = 'verified', status_reason = NULL, matched_wamid = p_wamid, verified_at = NOW()
+  WHERE id = v_challenge.id;
+  UPDATE public.whatsapp_webhook_events SET outcome = 'verified', challenge_id = v_challenge.id WHERE id = v_event_id;
+
+  RETURN jsonb_build_object('status', 'verified', 'challenge_id', v_challenge.id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.process_whatsapp_inbound_verification(TEXT, TEXT, TEXT, TEXT, BOOLEAN, TEXT, BOOLEAN) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.process_whatsapp_inbound_verification(TEXT, TEXT, TEXT, TEXT, BOOLEAN, TEXT, BOOLEAN) TO service_role;
+
+DROP FUNCTION IF EXISTS public.consume_whatsapp_verification_challenge(UUID, TEXT);
+
+CREATE OR REPLACE FUNCTION public.consume_whatsapp_verification_challenge(
+  p_challenge_id UUID,
+  p_origin_session_hash TEXT,
+  p_user_id UUID DEFAULT NULL
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_challenge public.whatsapp_verification_challenges%ROWTYPE;
+  v_phone_in_use BOOLEAN := FALSE;
+BEGIN
+  SELECT * INTO v_challenge
+  FROM public.whatsapp_verification_challenges
+  WHERE id = p_challenge_id AND origin_session_hash = p_origin_session_hash
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'challenge_not_found');
+  END IF;
+
+  IF p_user_id IS NOT NULL AND v_challenge.user_id IS NOT NULL AND v_challenge.user_id <> p_user_id THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'challenge_user_mismatch');
+  END IF;
+
+  IF v_challenge.consumed_at IS NOT NULL OR v_challenge.status = 'consumed' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'challenge_already_consumed');
+  END IF;
+
+  IF v_challenge.expires_at <= NOW() THEN
+    UPDATE public.whatsapp_verification_challenges
+    SET status = CASE WHEN status = 'pending' THEN 'expired' ELSE status END
+    WHERE id = v_challenge.id;
+    RETURN jsonb_build_object('ok', false, 'error', 'challenge_expired');
+  END IF;
+
+  IF v_challenge.status <> 'verified' THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'challenge_not_verified', 'status', v_challenge.status);
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.users u
+    WHERE u.phone_verified = TRUE
+      AND u.phone_e164_hash = v_challenge.phone_e164_hash
+      AND (p_user_id IS NULL OR u.id <> p_user_id)
+  ) INTO v_phone_in_use;
+
+  IF v_phone_in_use THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'phone_already_verified');
+  END IF;
+
+  UPDATE public.whatsapp_verification_challenges
+  SET status = 'consumed', consumed_at = NOW()
+  WHERE id = v_challenge.id;
+
+  RETURN jsonb_build_object(
+    'ok', true,
+    'challenge_id', v_challenge.id,
+    'user_id', v_challenge.user_id,
+    'phone_e164_hash', v_challenge.phone_e164_hash,
+    'requested_username', v_challenge.requested_username
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.consume_whatsapp_verification_challenge(UUID, TEXT, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.consume_whatsapp_verification_challenge(UUID, TEXT, UUID) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.mark_user_phone_verified_server(
+  p_user_id UUID,
+  p_phone_e164 TEXT,
+  p_phone_e164_hash TEXT,
+  p_method TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_conflict BOOLEAN := FALSE;
+BEGIN
+  IF p_method NOT IN ('whatsapp_inbound', 'independent_sms') THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'invalid_verification_method');
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1 FROM public.users u
+    WHERE u.phone_verified = TRUE AND u.phone_e164_hash = p_phone_e164_hash AND u.id <> p_user_id
+  ) INTO v_conflict;
+
+  IF v_conflict THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'phone_already_verified');
+  END IF;
+
+  UPDATE public.users
+  SET
+    phone = p_phone_e164,
+    phone_verified = TRUE,
+    phone_verified_at = COALESCE(phone_verified_at, NOW()),
+    phone_e164_hash = p_phone_e164_hash,
+    phone_verification_method = p_method,
+    updated_at = NOW()
+  WHERE id = p_user_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'error', 'user_not_found');
+  END IF;
+
+  RETURN jsonb_build_object('ok', true, 'user_id', p_user_id, 'method', p_method);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.mark_user_phone_verified_server(UUID, TEXT, TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.mark_user_phone_verified_server(UUID, TEXT, TEXT, TEXT) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.purge_expired_whatsapp_verification_data(
+  p_challenge_retention_hours INT DEFAULT 24,
+  p_event_retention_days INT DEFAULT 7
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER SET search_path = public
+AS $$
+DECLARE
+  v_challenges_deleted INT := 0;
+  v_events_deleted INT := 0;
+  v_limits_deleted INT := 0;
+BEGIN
+  DELETE FROM public.whatsapp_verification_challenges
+  WHERE expires_at < NOW() - make_interval(hours => GREATEST(1, p_challenge_retention_hours))
+     OR (consumed_at IS NOT NULL AND consumed_at < NOW() - make_interval(hours => GREATEST(1, p_challenge_retention_hours)));
+  GET DIAGNOSTICS v_challenges_deleted = ROW_COUNT;
+
+  DELETE FROM public.whatsapp_webhook_events
+  WHERE received_at < NOW() - make_interval(days => GREATEST(1, p_event_retention_days));
+  GET DIAGNOSTICS v_events_deleted = ROW_COUNT;
+
+  DELETE FROM public.whatsapp_rate_limits
+  WHERE updated_at < NOW() - INTERVAL '2 hours';
+  GET DIAGNOSTICS v_limits_deleted = ROW_COUNT;
+
+  RETURN jsonb_build_object(
+    'challenges_deleted', v_challenges_deleted,
+    'events_deleted', v_events_deleted,
+    'rate_limits_deleted', v_limits_deleted
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.purge_expired_whatsapp_verification_data(INT, INT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.purge_expired_whatsapp_verification_data(INT, INT) TO service_role;
+
 NOTIFY pgrst, 'reload schema';

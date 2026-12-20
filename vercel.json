@@ -1,7 +1,11 @@
 {
   "rewrites": [
     {
-      "source": "/((?!assets/|sw\\.js|workbox-.*\\.js|registerSW\\.js|manifest\\.webmanifest|favicon\\.svg|.*\\.png).*)",
+      "source": "/webhook/whatsapp",
+      "destination": "/api/webhook/whatsapp"
+    },
+    {
+      "source": "/((?!api/|webhook/|assets/|sw\\.js|workbox-.*\\.js|registerSW\\.js|manifest\\.webmanifest|favicon\\.svg|.*\\.png).*)",
       "destination": "/index.html"
     }
   ],

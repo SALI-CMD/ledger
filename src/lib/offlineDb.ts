@@ -292,7 +292,13 @@ export function loadLocalSessionUser(): UserProfile | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as UserProfile;
     if (!parsed?.id) return null;
-    return parsed;
+    // Never treat localStorage as authoritative proof of phone verification
+    const { phoneVerified: _pv, phoneVerificationMethod: _pvm, ...safeProfile } = parsed;
+    return {
+      ...safeProfile,
+      phoneVerified: false,
+      phoneVerificationMethod: null,
+    };
   } catch {
     return null;
   }
@@ -303,7 +309,8 @@ export function saveLocalSessionUser(user: UserProfile | null): void {
     if (!user) {
       localStorage.removeItem(LOCAL_SESSION_KEY);
     } else {
-      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(user));
+      const { phoneVerified: _pv, phoneVerificationMethod: _pvm, ...safeProfile } = user;
+      localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(safeProfile));
     }
   } catch {
     // ignore

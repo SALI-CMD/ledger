@@ -6,22 +6,50 @@ function cleanEnv(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-const supabaseUrl = cleanEnv(import.meta.env.VITE_SUPABASE_URL);
-const supabaseAnonKey =
-  cleanEnv(import.meta.env.VITE_SUPABASE_ANON_KEY) ||
-  cleanEnv(import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY);
+export function resolveClientSupabaseConfig(env: {
+  url?: string;
+  publishableKey?: string;
+  anonKey?: string;
+}): {
+  supabaseUrl: string | undefined;
+  supabaseKey: string | undefined;
+  isConfigured: boolean;
+} {
+  const supabaseUrl = cleanEnv(env.url);
+  const candidateKey = cleanEnv(env.publishableKey) || cleanEnv(env.anonKey);
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl &&
-    supabaseAnonKey &&
-    /^https?:\/\//i.test(supabaseUrl) &&
-    !supabaseUrl.includes('your-project-id') &&
-    !supabaseAnonKey.includes('your-supabase-anon-key')
-);
+  // Never allow a backend secret key (sb_secret_*) to configure the browser client
+  const isSafePublicKey =
+    Boolean(candidateKey) &&
+    !candidateKey!.startsWith('sb_secret_') &&
+    !candidateKey!.includes('your-supabase-');
+
+  const isValidUrl =
+    Boolean(supabaseUrl) &&
+    /^https?:\/\//i.test(supabaseUrl!) &&
+    !supabaseUrl!.includes('your-project-id');
+
+  return {
+    supabaseUrl,
+    supabaseKey: isSafePublicKey ? candidateKey : undefined,
+    isConfigured: Boolean(isValidUrl && isSafePublicKey),
+  };
+}
+
+const resolvedClient = resolveClientSupabaseConfig({
+  url: import.meta.env.VITE_SUPABASE_URL,
+  publishableKey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+  anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+});
+
+const supabaseUrl = resolvedClient.supabaseUrl;
+const supabaseAnonKey = resolvedClient.supabaseKey;
+
+export const isSupabaseConfigured = resolvedClient.isConfigured;
 
 if (!isSupabaseConfigured && typeof console !== 'undefined') {
   console.warn(
-    '[TripLedger] Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY) are not set in this build.'
+    '[TripLedger] Supabase environment variables (VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY) are not configured cleanly.'
   );
 }
 

@@ -42,6 +42,8 @@ export interface UserProfile {
   id: string;
   email: string;
   phone?: string;
+  phoneVerified?: boolean;
+  phoneVerificationMethod?: string | null;
   fullName: string;
   username?: string;
   avatarUrl?: string;
