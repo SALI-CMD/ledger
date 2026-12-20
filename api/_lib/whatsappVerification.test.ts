@@ -23,7 +23,7 @@ import {
   type WhatsAppServerConfig,
   type WhatsAppStore,
   type WhatsAppWebhookProcessResult,
-} from './whatsappVerification';
+} from './whatsappVerification.js';
 
 type StoredChallenge = {
   id: string;

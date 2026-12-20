@@ -1,13 +1,13 @@
 import {
   createSupabaseServiceClient,
   createSupabaseWhatsAppStore,
-} from '../_lib/supabaseAdminStore';
+} from '../_lib/supabaseAdminStore.js';
 import {
   handleWhatsAppWebhookGet,
   handleWhatsAppWebhookPost,
   readWhatsAppConfigFromEnv,
   safeMonitorLog,
-} from '../_lib/whatsappVerification';
+} from '../_lib/whatsappVerification.js';
 
 export async function GET(request: Request): Promise<Response> {
   const config = readWhatsAppConfigFromEnv();

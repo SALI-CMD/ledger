@@ -590,7 +590,7 @@ export function handleWhatsAppWebhookGet(
   request: Request,
   config: WhatsAppServerConfig
 ): Response {
-  const url = new URL(request.url);
+  const url = new URL(request.url, 'https://localhost');
   const mode = url.searchParams.get('hub.mode') || '';
   const verifyToken = url.searchParams.get('hub.verify_token') || '';
   const challenge = url.searchParams.get('hub.challenge') || '';
@@ -647,7 +647,7 @@ export async function handleWhatsAppWebhookPost(
   }
 
   const rawRead = await readBoundedRawBytes(request, MAX_WEBHOOK_BODY_BYTES);
-  if (!rawRead.ok) {
+  if ('error' in rawRead) {
     safeMonitorLog('warn', 'webhook_payload_rejected', { status: rawRead.status });
     return {
       response: new Response(rawRead.error, { status: rawRead.status }),
@@ -822,7 +822,7 @@ export async function handleCreateChallengeRequest(
   }
 
   const rawRead = await readBoundedRawBytes(request, MAX_JSON_BODY_BYTES);
-  if (!rawRead.ok) {
+  if ('error' in rawRead) {
     return jsonResponse({ error: rawRead.error }, rawRead.status);
   }
 
@@ -950,10 +950,10 @@ export async function handleChallengeStatusRequest(
     return jsonResponse({ error: 'Service misconfigured.' }, 503);
   }
 
-  const url = new URL(request.url);
+  const url = new URL(request.url, 'https://localhost');
   const challengeId = (url.searchParams.get('challengeId') || '').trim();
   const auth = authenticatePendingChallengeRequest(request, challengeId, config.hmacSecret);
-  if (!auth.ok) {
+  if ('error' in auth) {
     return jsonResponse({ error: auth.error }, auth.status);
   }
 
@@ -1028,7 +1028,7 @@ export async function handleCompleteAuthRequest(
   }
 
   const rawRead = await readBoundedRawBytes(request, MAX_JSON_BODY_BYTES);
-  if (!rawRead.ok) {
+  if ('error' in rawRead) {
     return jsonResponse({ error: rawRead.error }, rawRead.status);
   }
 
@@ -1045,7 +1045,7 @@ export async function handleCompleteAuthRequest(
 
   const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
   const auth = authenticatePendingChallengeRequest(request, challengeId, config.hmacSecret);
-  if (!auth.ok) {
+  if ('error' in auth) {
     return jsonResponse({ error: auth.error }, auth.status);
   }
 
@@ -1085,7 +1085,7 @@ export async function handleCompleteAuthRequest(
     auth.sessionHash,
     auth.uid
   );
-  if (!consumed.ok) {
+  if ('error' in consumed) {
     const statusMap: Record<string, number> = {
       challenge_not_found: 404,
       challenge_user_mismatch: 403,
@@ -1123,7 +1123,7 @@ export async function handleCompleteAuthRequest(
     targetUserId: consumed.userId ?? auth.uid,
     method: 'whatsapp_inbound',
   });
-  if (!issued.ok) {
+  if ('error' in issued) {
     return jsonResponse({ error: issued.error }, issued.status);
   }
 
@@ -1173,7 +1173,7 @@ export async function handleLegacyMigrationRequest(
   }
 
   const rawRead = await readBoundedRawBytes(request, MAX_JSON_BODY_BYTES);
-  if (!rawRead.ok) {
+  if ('error' in rawRead) {
     return jsonResponse({ error: rawRead.error }, rawRead.status);
   }
 
@@ -1192,7 +1192,7 @@ export async function handleLegacyMigrationRequest(
 
   const challengeId = typeof body.challengeId === 'string' ? body.challengeId.trim() : '';
   const auth = authenticatePendingChallengeRequest(request, challengeId, config.hmacSecret);
-  if (!auth.ok) {
+  if ('error' in auth) {
     return jsonResponse({ error: auth.error }, auth.status);
   }
 
@@ -1234,7 +1234,7 @@ export async function handleLegacyMigrationRequest(
 
   // Prove legacy account ownership first (and reject already-migrated accounts)
   const credCheck = await provisioner.verifyLegacyCredentials(email, password);
-  if (!credCheck.ok) {
+  if ('error' in credCheck) {
     return jsonResponse({ error: credCheck.error }, credCheck.status);
   }
 
@@ -1255,7 +1255,7 @@ export async function handleLegacyMigrationRequest(
     auth.sessionHash,
     auth.uid
   );
-  if (!consumed.ok) {
+  if ('error' in consumed) {
     return jsonResponse(
       {
         error: 'Verify your WhatsApp message before completing legacy account migration.',
@@ -1278,7 +1278,7 @@ export async function handleLegacyMigrationRequest(
     targetUserId: credCheck.userId,
     method: 'whatsapp_inbound',
   });
-  if (!issued.ok) {
+  if ('error' in issued) {
     return jsonResponse({ error: issued.error }, issued.status);
   }
 
@@ -1333,7 +1333,7 @@ export async function handleIndependentFallbackConfirmRequest(
   }
 
   const rawRead = await readBoundedRawBytes(request, MAX_JSON_BODY_BYTES);
-  if (!rawRead.ok) {
+  if ('error' in rawRead) {
     return jsonResponse({ error: rawRead.error }, rawRead.status);
   }
 
@@ -1398,7 +1398,7 @@ export async function handleIndependentFallbackConfirmRequest(
     method: 'independent_sms',
   });
 
-  if (!issued.ok) {
+  if ('error' in issued) {
     return jsonResponse({ error: issued.error }, issued.status);
   }
 

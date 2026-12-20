@@ -2,13 +2,13 @@ import {
   createSupabaseAuthProvisioner,
   createSupabaseServiceClient,
   createSupabaseWhatsAppStore,
-} from '../../_lib/supabaseAdminStore';
+} from '../../_lib/supabaseAdminStore.js';
 import {
   handleCompleteAuthRequest,
   jsonResponse,
   readWhatsAppConfigFromEnv,
   safeMonitorLog,
-} from '../../_lib/whatsappVerification';
+} from '../../_lib/whatsappVerification.js';
 
 export async function POST(request: Request): Promise<Response> {
   try {

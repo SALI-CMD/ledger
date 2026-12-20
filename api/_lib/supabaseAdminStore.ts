@@ -9,7 +9,7 @@ import type {
   WhatsAppAuthProvisioner,
   WhatsAppStore,
   WhatsAppWebhookProcessResult,
-} from './whatsappVerification';
+} from './whatsappVerification.js';
 
 export function resolveSupabaseBackendEnv(
   env: Record<string, string | undefined> = process.env
@@ -522,7 +522,7 @@ export function createSupabaseAuthProvisioner(
       }
 
       const minted = await mintSessionForEmail(authEmail);
-      if (!minted.ok) {
+      if ('error' in minted) {
         return { ok: false, status: 500, error: minted.error };
       }
 
